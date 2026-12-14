@@ -13,4 +13,4 @@ plutil -insert SUVerifyUpdateBeforeExtraction -bool YES "$plist"
 plutil -insert SUEnableAutomaticChecks -bool YES "$plist"
 plutil -insert SUSendsSystemProfile -bool NO "$plist"
 plutil -lint "$plist"
-lipo -verify_arch arm64 build/Tidalock.app/Contents/MacOS/Tidalock
+lipo build/Tidalock.app/Contents/MacOS/Tidalock -verify_arch arm64

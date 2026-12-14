@@ -11,6 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: make test package
+      - run: bash Scripts/prepare.sh 0.0.0-beta.1
   linux:
     runs-on: ubuntu-24.04
     defaults:
