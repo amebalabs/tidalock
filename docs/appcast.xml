@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Tidalock</title>
+    <sparkle:bundleIdentifier>com.melonamin.tidalock</sparkle:bundleIdentifier>
+    <item>
+      <title>Tidalock 0.1.0</title>
+      <sparkle:version>5</sparkle:version>
+      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/amebalabs/tidalock/releases/download/v0.1.0/Tidalock.zip" length="2222032" type="application/octet-stream" sparkle:edSignature="gP0hvB1Oyxd41/xxXV2pGAoTus+EtyLxY7R+NHoUz9edgpLSpPu0zT4a1UfnoDsgFHySYJ2KTEBAm1hfWGZxCQ=="/>
+    </item>
+  </channel>
+</rss>
+<!-- sparkle-signatures:
+edSignature: YNIcQrch9yvdNULiMiKR2Ey/BdyxG8vbe9h9AV2dVDgUsYKtMOqRtA2vEEaJvP0ISR6dblc3FLbvIzoXeTCKCA==
+length: 771
+-->
