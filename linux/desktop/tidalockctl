@@ -32,17 +32,8 @@ case "$action" in
     ended)
         if [[ ${SERVICE_RESULT:-} == success ]]; then echo idle; else echo "$2 retry"; fi > "$state"
         exit ;;
-    remote)
-        action=${2:?}
-        case "$action" in
-            reverse) question="Allow the paired Mac to view and control this desktop?" ;;
-            watch) question="Allow the paired Mac to view this desktop?" ;;
-            stop|native|virtual) question="" ;;
-            *) exit 2 ;;
-        esac
-        if [[ -n "$question" ]]; then
-            zenity --question --title="Tidalock" --text="$question" --ok-label="Share" --cancel-label="Decline" --default-cancel --timeout=30 || exit 1
-        fi ;;
+    # The menu link authenticates the paired Mac. Use the same allowlist as local clicks.
+    remote) action=${2:?} ;;
 esac
 case "$action" in
     stop) unit='' ;;

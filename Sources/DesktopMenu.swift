@@ -104,8 +104,8 @@ extension Controller {
         ("Disconnect", "stop.circle"),
         ("Share Built-in Display", "laptopcomputer"),
         ("Share Virtual 5K Display", "display"),
-        ("Control Omarchy…", "keyboard"),
-        ("View Omarchy…", "eye")
+        ("Control Omarchy", "keyboard"),
+        ("View Omarchy", "eye")
       ]
       for i in [1, 2, 3, 4, 0] {
         if i == 1 || i == 3 || i == 0 { menu.addItem(.separator()) }

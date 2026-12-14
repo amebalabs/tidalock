@@ -9,12 +9,12 @@ Connect two Macs, use your Mac from Omarchy, or bring Omarchy into a Mac window 
 | **Share with control** | Use the Mac keyboard and pointer on Omarchy. |
 | **Share view only** | Show Omarchy without accepting remote input. |
 
-The Mac menu also offers full screen and disconnect. Requests from the Mac to view or control Omarchy require local confirmation. The menu link starts at login on Omarchy. Video starts on request and reconnects after link loss until you disconnect.
+The Mac menu also offers full screen and disconnect. Once paired, the Mac can start viewing or controlling Omarchy immediately over the authenticated menu link. Pair only with a Mac you trust. The menu link starts at login on Omarchy. Video starts on request and reconnects after link loss until you disconnect.
 
 ## Requirements
 
 - Apple silicon running macOS 14 or later with Xcode Command Line Tools.
-- For Mac–Omarchy sessions, Omarchy with the Quickshell bar, Rust stable, pkgconf, OpenSSL, SDL2 compatibility libraries and Zenity.
+- For Mac–Omarchy sessions, Omarchy with the Quickshell bar, Rust stable, pkgconf, OpenSSL and SDL2 compatibility libraries.
 - A direct Thunderbolt or USB4 networking connection with IPv4 configured on both ends.
 
 **Current capture limit** — sharing Omarchy requires a single 5120 × 2880 Wayland output with wlr-screencopy v3. Control also needs virtual pointer support and access to `/dev/uinput`. Viewing the Mac works independently of this restriction. Mac capture supports up to 5120 × 2880 and negotiates up to 120 Hz. Omarchy capture targets 60 Hz.
