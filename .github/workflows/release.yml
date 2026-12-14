@@ -14,7 +14,7 @@ concurrency:
 jobs:
   build:
     if: github.repository == 'amebalabs/tidalock' && (github.event_name == 'push' || github.ref == 'refs/heads/main')
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 20
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -54,7 +54,7 @@ jobs:
 
   sign:
     needs: build
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -84,7 +84,7 @@ jobs:
 
   notarize:
     needs: [build, sign]
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
