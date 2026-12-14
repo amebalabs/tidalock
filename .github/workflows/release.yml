@@ -1,0 +1,142 @@
+name: Build and Release
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tidalock-macos-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'amebalabs/tidalock' && (github.event_name == 'push' || github.ref == 'refs/heads/main')
+    runs-on: macos-15
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: version
+        name: Validate release tag, notes and update order
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            mkdir -p build/main/docs
+            for name in appcast.xml appcast_beta.xml; do
+              if git cat-file -e "origin/main:docs/$name" 2>/dev/null; then
+                git show "origin/main:docs/$name" > "build/main/docs/$name"
+              fi
+            done
+            version=$(ruby Scripts/version.rb "$GITHUB_REF_NAME" "$GITHUB_RUN_NUMBER" build/main)
+          else
+            version=0.0.0-beta.$GITHUB_RUN_NUMBER
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: make test all
+      - name: Prepare release metadata
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          bash Scripts/prepare.sh "$VERSION"
+          ditto -c -k --keepParent build/Tidalock.app build/unsigned.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Tidalock-Unsigned
+          path: build/unsigned.zip
+          retention-days: 1
+
+  sign:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Tidalock-Unsigned
+          path: build
+      - run: ditto -x -k build/unsigned.zip build
+      - uses: apple-actions/import-codesign-certs@63fff01cd422d4b7b855d40ca1e9d34d2de9427d # v3
+        with:
+          p12-file-base64: ${{ secrets.CERTIFICATES_P12 }}
+          p12-password: ${{ secrets.CERTIFICATES_P12_PASSWORD }}
+      - name: Sign with Developer ID Application
+        env:
+          TEAM_ID: ${{ secrets.TEAM_ID }}
+        run: bash Scripts/developer-id.sh
+      - name: Delete temporary keychain
+        if: always()
+        run: security delete-keychain signing_temp.keychain || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Tidalock-Signed
+          path: build/signed.zip
+          retention-days: 1
+
+  notarize:
+    needs: [build, sign]
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Tidalock-Signed
+          path: build
+      - name: Notarize, staple and assess distribution
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          TEAM_ID: ${{ secrets.TEAM_ID }}
+        run: bash Scripts/notarize.sh
+      - run: make build/sparkle/.verified
+      - name: Sign and independently verify the feed and stapled app
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/Tidalock.zip"
+          plist=build/Tidalock.app/Contents/Info.plist
+          bash Scripts/appcast.sh dist "$plist" "$url"
+          unset SPARKLE_PRIVATE_KEY
+          swift Release/Verify.swift dist "$url" "$plist" Release/PublicKey
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Tidalock-Notarized
+          path: dist/
+          retention-days: 5
+          if-no-files-found: error
+
+  release:
+    needs: notarize
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          path: main
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Tidalock-Notarized
+          path: dist
+      - name: Publish GitHub release, feeds, changelog and stable cask
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash Scripts/publish.sh

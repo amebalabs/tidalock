@@ -1,6 +1,7 @@
 SHELL := /bin/bash
 export MACOSX_DEPLOYMENT_TARGET = 14.0
 APP := build/bundle
+SPARKLE := -F build/sparkle -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks
 CORE := Sources/Pairing.swift Sources/Role.swift Sources/Discovery.swift Sources/Transport.swift Sources/Frames.swift Sources/ScreenTiles.swift Sources/Input.swift Sources/Maintenance.swift
 .PHONY: all test clean
 all: build/app.stamp
@@ -9,18 +10,22 @@ build/Tiles.o: Sources/Tiles.c Sources/Tiles.h Makefile
 	@mkdir -p build
 	clang -target arm64-apple-macos14.0 -Wall -Wextra -O3 -c $< -o $@
 
-build/app.stamp: build/Tiles.o Sources/* Info.plist Makefile Icon.swift
+build/sparkle/.verified: Scripts/sparkle.sh
+	bash Scripts/sparkle.sh
+
+build/app.stamp: build/sparkle/.verified Scripts/sign.sh build/Tiles.o Sources/* Info.plist Makefile Icon.swift
 	@mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
 	clang -target arm64-apple-macos14.0 -O2 -fobjc-arc -c Sources/Virtual.m -o build/Virtual.o
-	swiftc -target arm64-apple-macos14.0 -swift-version 5 -whole-module-optimization -O -import-objc-header Sources/Virtual.h Sources/*.swift build/Virtual.o build/Tiles.o -o "$(APP)/Contents/MacOS/Tidalock"
+	swiftc -target arm64-apple-macos14.0 -swift-version 5 -whole-module-optimization -O -import-objc-header Sources/Virtual.h Sources/*.swift build/Virtual.o build/Tiles.o $(SPARKLE) -o "$(APP)/Contents/MacOS/Tidalock"
 	cp Info.plist "$(APP)/Contents/"
 	swift Icon.swift
 	iconutil -c icns build/App.iconset -o "$(APP)/Contents/Resources/App.icns"
+	cp build/sparkle/LICENSE "$(APP)/Contents/Resources/Sparkle-LICENSE"
 	@set -e; tmp=$$(mktemp -d); trap 'rm -r "$$tmp"' EXIT; \
 	app="$$tmp/Tidalock.app"; \
 	ditto --noextattr --norsrc "$(APP)" "$$app"; \
-	codesign --force --sign - "$$app"; \
-	codesign --verify --deep --strict "$$app"; \
+	ditto --noextattr --norsrc build/sparkle/Sparkle.framework "$$app/Contents/Frameworks/Sparkle.framework"; \
+	bash Scripts/sign.sh "$$app" -; \
 	stage=$$(mktemp -d build/.stage.XXXXXXXX); \
 	trap 'rm -r "$$tmp" "$$stage"' EXIT; \
 	ditto --noextattr --norsrc "$$app" "$$stage/Tidalock.app"; \

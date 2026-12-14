@@ -53,6 +53,10 @@ See the [Linux guide](linux/README.md) for interface configuration, firewall rul
 
 The Mac app reuses the Direct Screen Sharing Keychain pairing to support existing installations. Forgetting it affects both apps. Run only one at a time. Linux stores its private pairing in `~/.local/state/tidalock/pair`. Never publish this file. The protocol uses UDP 49378 for discovery and TCP 49379 and 49380 for video and menu commands.
 
+## Releases
+
+Download the [latest release](https://github.com/amebalabs/tidalock/releases/latest) when available. Release builds use Developer ID signing, Apple notarization and signed Sparkle updates. See the [release guide](Release/README.md) for beta builds and signing checks.
+
 ## Credits
 
 Based on [Direct Screen Sharing](https://github.com/jaytel0/direct-screen-sharing/tree/5e29b5fcdfb80ffe6e96e00c006fada37d942c40). The original copyright notice is preserved in the [MIT license](LICENSE).

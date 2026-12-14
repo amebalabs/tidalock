@@ -37,6 +37,10 @@ extension Controller: NSMenuDelegate {
       menu.items.last?.state = status == .enabled ? .on : .off
     }
     if idle && !blocked { add("Change Mac Role…", #selector(choose)) }
+    if let updates {
+      menu.addItem(.separator())
+      updates.addItems(to: menu)
+    }
     menu.addItem(.separator())
     add("Quit Tidalock", #selector(quit))
   }

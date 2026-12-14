@@ -86,6 +86,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var blocked = false
   var recovery = Recovery()
   var statusItem: NSStatusItem?
+  var updates: Updates?
   var relaunch = RelaunchState.consume()
   var sleeping = false
   var reconnectWindow: NSWindow?
@@ -110,6 +111,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       return menu
     }
     let main = submenu("Tidalock")
+    updates = Updates(
+      canRestart: { [weak self] in self?.safeToRestart ?? false },
+      saveState: { [weak self] in self?.prepareForUpdate() })
+    updates?.addItems(to: main)
+    if updates != nil { main.addItem(.separator()) }
     main.addItem(
       withTitle: "Change Mac Role…", action: #selector(choose), keyEquivalent: ","
     ).target = self
