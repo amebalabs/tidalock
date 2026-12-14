@@ -20,8 +20,9 @@ cask "tidalock" do
   desc "Share desktops over Thunderbolt between Macs and Omarchy"
   homepage "https://github.com/amebalabs/tidalock"
 
+  auto_updates true
   depends_on arch: :arm64
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   app "Tidalock.app"
 end

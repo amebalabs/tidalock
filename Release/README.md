@@ -13,5 +13,6 @@ The organization supplies `CERTIFICATES_P12` (base64), `CERTIFICATES_P12_PASSWOR
 1. Commit nonempty notes in `docs/release-notes/vX.Y.Z.md` or `docs/release-notes/vX.Y.Z-beta.N.md` and merge them into main. Wait for the checks to pass.
 2. Tag that commit with the matching version, including the leading v, then push the tag. Only tag reviewed commits on main. The GitHub Actions run number supplies the build number.
 3. Verify the GitHub release and the update commit on main. Each release includes Tidalock.zip, SHA256SUMS and a signed appcast. Beta tags create prereleases and update only the beta feed. Stable releases update both feeds and the Homebrew cask. The version and build must advance beyond both feeds.
+4. For stable releases, copy `Casks/tidalock.rb` into the [Homebrew tap](https://github.com/melonamin/homebrew-formulae), push it, then verify with `brew fetch --cask --os=sonoma --arch=arm melonamin/formulae/tidalock`.
 
 The updater reads signed XML from the repository’s raw main branch. GitHub Pages is optional. If publication succeeds but the feed push fails, recover the signed appcast from the published release and reconcile main before tagging again. Never replace a published ZIP with different bytes.
