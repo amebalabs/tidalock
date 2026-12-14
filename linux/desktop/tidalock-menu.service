@@ -1,0 +1,17 @@
+[Unit]
+Description=Tidalock paired menu connection
+PartOf=graphical-session.target
+StartLimitIntervalSec=0
+ConditionPathExists=%S/tidalock/pair
+
+[Service]
+EnvironmentFile=-%h/.config/tidalock/connection
+Type=exec
+ExecStart=%h/.local/lib/tidalock/tidalockctl menu
+ExecStopPost=%h/.local/lib/tidalock/tidalockctl offline
+Restart=always
+RestartSec=5s
+TimeoutStopSec=3s
+
+[Install]
+WantedBy=graphical-session.target

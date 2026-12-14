@@ -1,0 +1,23 @@
+{
+ "title":"Tidalock",
+ "ready":"Connected via Thunderbolt",
+ "offline":"Waiting for Mac",
+ "idle":"Choose a desktop",
+ "waiting":"Waiting for Thunderbolt…",
+ "connecting":"Connecting…",
+ "retry":"Reconnecting…",
+ "native":"Built-in display",
+ "virtual":"Virtual 5K display",
+ "reverse":"Share with control",
+ "watch":"Share view only",
+ "mac":"View on Omarchy",
+ "linux":"Share with Mac",
+ "stop":"Disconnect",
+ "cancel":"Cancel connection",
+ "live":"Live",
+ "error":"Couldn’t switch. Try again.",
+ "nativeStatus":"Viewing Built-in display",
+ "virtualStatus":"Viewing virtual 5K display",
+ "reverseStatus":"Sharing Omarchy with control",
+ "watchStatus":"Sharing Omarchy view only"
+}

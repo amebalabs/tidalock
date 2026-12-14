@@ -1,0 +1,14 @@
+[Unit]
+Description=Share Omarchy with the paired Mac over Thunderbolt
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=-%h/.config/tidalock/connection
+Type=exec
+ExecStart=%h/.local/lib/tidalock/tidalockctl run reverse
+ExecStopPost=%h/.local/lib/tidalock/tidalockctl ended reverse
+Restart=always
+RestartSec=3s
+TimeoutStopSec=5s

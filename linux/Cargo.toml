@@ -1,0 +1,18 @@
+[package]
+name = "tidalock"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+openssl = "0.10"
+serde_json = "1"
+sdl2 = "0.38"
+socket2 = { version = "0.6", features = ["all"] }
+lz4_flex = "0.13"
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+tempfile = "3"
+memmap2 = "0.9"
+evdev = "0.13"

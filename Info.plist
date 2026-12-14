@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Tidalock</string>
+<key>CFBundleDisplayName</key><string>Tidalock</string>
+<key>CFBundleExecutable</key><string>Tidalock</string>
+<key>CFBundleIdentifier</key><string>com.melonamin.tidalock</string>
+<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleIconFile</key><string>App</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSLocalNetworkUsageDescription</key><string>Connect to the paired computer through the Thunderbolt cable.</string>
+<key>NSScreenCaptureUsageDescription</key><string>Share your built-in or virtual display with the paired computer.</string>
+</dict></plist>

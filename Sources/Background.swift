@@ -1,0 +1,161 @@
+import AppKit
+import CryptoKit
+import OSLog
+import ServiceManagement
+
+extension Controller: NSMenuDelegate {
+  func installMenu() {
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    item.button?.image = NSImage(
+      systemSymbolName: "rectangle.on.rectangle", accessibilityDescription: "Tidalock")
+    item.button?.toolTip = "Tidalock"
+    let menu = NSMenu()
+    menu.delegate = self
+    item.menu = menu
+    statusItem = item
+  }
+  func menuNeedsUpdate(_ menu: NSMenu) {
+    menu.removeAllItems()
+    if pairing?.role == .secondary { desktopItems(menu) }
+    if configuring && viewer != nil { add("Set Up Mac Sharing…", #selector(showSharingSetup)) }
+    func add(_ title: String, _ selector: Selector) {
+      menu.addItem(withTitle: title, action: selector, keyEquivalent: "").target = self
+    }
+    if viewer == nil || role != .secondary {
+      add(viewer == nil ? "Open Tidalock" : "Show Remote Desktop", #selector(showApp))
+    }
+    if pairing != nil {
+      add(recovery.paused ? "Resume" : "Pause", #selector(togglePause))
+      add("Forget Computer…", #selector(forget))
+    }
+    menu.addItem(.separator())
+    let status = SMAppService.mainApp.status
+    if status == .requiresApproval {
+      add("Approve Login Item…", #selector(loginSettings))
+    } else {
+      add("Open at Login", #selector(toggleLogin))
+      menu.items.last?.state = status == .enabled ? .on : .off
+    }
+    if idle && !blocked { add("Change Mac Role…", #selector(choose)) }
+    menu.addItem(.separator())
+    add("Quit Tidalock", #selector(quit))
+  }
+  @objc func showSharingSetup() {
+    NSApp.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
+  }
+  @objc func quit() { NSApp.terminate(nil) }
+  @objc func showApp() {
+    NSApp.activate(ignoringOtherApps: true)
+    _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+  }
+  @objc func loginSettings() { SMAppService.openSystemSettingsLoginItems() }
+  func registerLogin() {
+    // Login is opt-in.
+    UserDefaults.standard.register(defaults: ["loginOptOut": true])
+    guard role != nil, !UserDefaults.standard.bool(forKey: "loginOptOut") else { return }
+    let app = SMAppService.mainApp
+    if app.status == .notRegistered || app.status == .notFound {
+      do { try app.register() } catch {
+        Logger().error(
+          "Login registration failed with code \((error as NSError).code,privacy:.public)")
+      }
+    }
+    Logger().notice("Login item status \(app.status.rawValue,privacy:.public)")
+  }
+  @objc func toggleLogin() {
+    let app = SMAppService.mainApp
+    do {
+      if app.status == .enabled {
+        try app.unregister()
+        UserDefaults.standard.set(true, forKey: "loginOptOut")
+      } else {
+        UserDefaults.standard.set(false, forKey: "loginOptOut")
+        try app.register()
+        if app.status == .requiresApproval { loginSettings() }
+      }
+    } catch { loginSettings() }
+  }
+  @objc func togglePause() {
+    setPaused(!recovery.paused)
+    if !idle { end(nil) } else { home() }
+  }
+  func setPaused(_ paused: Bool) {
+    recovery.paused = paused
+    if paused { discardReconnectState() }
+    UserDefaults.standard.set(paused, forKey: "paused")
+    if !paused { recovery.connected() }
+  }
+  func restorePairing() {
+    do {
+      pairing = try store.load()
+      if let pairing {
+        discovery.identity = try Curve25519.KeyAgreement.PrivateKey(
+          rawRepresentation: pairing.privateKey)
+        role = pairing.role
+        viewOnly = !pairing.control
+        recovery.paused = UserDefaults.standard.bool(forKey: "paused")
+      }
+      blocked = false
+    } catch { keychainError() }
+  }
+  func keychainError() {
+    blocked = true
+    discovery.reset()
+    heading(
+      "Unlock your pairing",
+      "Tidalock couldn’t access its key in the login Keychain. Unlock it, then try again."
+    )
+    row([button("Try Again", #selector(retryKey), primary: true)])
+    window.makeKeyAndOrderFront(nil)
+  }
+  @objc func retryKey() {
+    restorePairing()
+    if !blocked {
+      registerLogin()
+      home()
+    }
+  }
+  func savePair(_ peer: Peer, control: Bool) -> Bool {
+    guard let role else { return false }
+    if let pairing {
+      return pairing.matches(peer.info.key, role: role) && pairing.control == control
+    }
+    let value = Pairing(
+      role: role, privateKey: discovery.identity.rawRepresentation, remoteKey: peer.info.key,
+      control: control)
+    do {
+      try store.save(value)
+      pairing = value
+      return true
+    } catch {
+      end(nil)
+      keychainError()
+      return false
+    }
+  }
+  @objc func forget() {
+    guard pairing != nil else { return }
+    NSApp.activate(ignoringOtherApps: true)
+    let a = NSAlert()
+    a.messageText = "Forget this computer?"
+    a.informativeText =
+      "Sharing will stop. Forget the pairing on both computers before setting up again."
+    a.addButton(withTitle: "Cancel")
+    a.addButton(withTitle: "Forget Computer")
+    guard a.runModal() == .alertSecondButtonReturn else { return }
+    setPaused(true)
+    if !idle { end(nil) }
+    do { try store.remove() } catch {
+      keychainError()
+      return
+    }
+    desktopMenu.reset()
+    pairing = nil
+    discovery.reset()
+    discovery.identity = Curve25519.KeyAgreement.PrivateKey()
+    recovery = Recovery()
+    setPaused(false)
+    home()
+  }
+}

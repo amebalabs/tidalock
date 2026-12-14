@@ -1,0 +1,14 @@
+[Unit]
+Description=Tidalock session (%i)
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=-%h/.config/tidalock/connection
+Type=exec
+ExecStart=%h/.local/lib/tidalock/tidalockctl run %i
+ExecStopPost=%h/.local/lib/tidalock/tidalockctl ended %i
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=5s

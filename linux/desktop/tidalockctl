@@ -1,0 +1,59 @@
+#!/usr/bin/bash
+set -euo pipefail
+runtime=${XDG_RUNTIME_DIR:?}
+state=$runtime/tidalock.state
+link=$runtime/tidalock.link
+units=(tidalock-reverse.service tidalock-desktop@native.service tidalock-desktop@virtual.service tidalock-desktop@watch.service)
+peer=()
+if [[ -n ${TIDALOCK_PEER:-} ]]; then peer=(--peer "$TIDALOCK_PEER"); fi
+device=(--interface "${TIDALOCK_INTERFACE:-thunderbolt0}")
+wait_for_link() {
+    local carrier=/sys/class/net/${device[1]}/carrier
+    until grep -qx 1 "$carrier" 2>/dev/null; do sleep 3; done
+}
+action=${1:-}
+case "$action" in
+    linked|offline) echo "$action" > "$link"; exit ;;
+    menu) wait_for_link; exec "$HOME/.cargo/bin/tidalock" --menu-link "${device[@]}" "${peer[@]}" ;;
+    run)
+        mode=${2:?}
+        case "$mode" in
+            reverse) args=(--reverse) ;;
+            watch) args=(--reverse-view-only) ;;
+            native|virtual) args=("--$mode" --windowed) ;;
+            *) exit 2 ;;
+        esac
+        echo "$mode waiting" > "$state"
+        wait_for_link
+        echo "$mode connecting" > "$state"
+        export DSS_MODE=$mode DSS_STATUS_FILE=$state
+        exec "$HOME/.cargo/bin/tidalock" "${args[@]}" "${device[@]}" "${peer[@]}"
+        ;;
+    ended)
+        if [[ ${SERVICE_RESULT:-} == success ]]; then echo idle; else echo "$2 retry"; fi > "$state"
+        exit ;;
+    remote)
+        action=${2:?}
+        case "$action" in
+            reverse) question="Allow the paired Mac to view and control this desktop?" ;;
+            watch) question="Allow the paired Mac to view this desktop?" ;;
+            stop|native|virtual) question="" ;;
+            *) exit 2 ;;
+        esac
+        if [[ -n "$question" ]]; then
+            zenity --question --title="Tidalock" --text="$question" --ok-label="Share" --cancel-label="Decline" --default-cancel --timeout=30 || exit 1
+        fi ;;
+esac
+case "$action" in
+    stop) unit='' ;;
+    reverse) unit=tidalock-reverse.service ;;
+    native|virtual|watch) unit=tidalock-desktop@$action.service ;;
+    *) exit 2 ;;
+esac
+exec 9>"$runtime/tidalock.lock"
+flock -w 8 9 || exit 2
+systemctl --user stop "${units[@]}" || exit 2
+echo idle > "$state"
+if [[ -n "$unit" ]]; then
+    systemctl --user start "$unit" || exit 2
+fi

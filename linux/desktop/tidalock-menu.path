@@ -1,0 +1,9 @@
+[Unit]
+Description=Start the Tidalock menu link after first pairing
+PartOf=graphical-session.target
+
+[Path]
+PathChanged=%S/tidalock/address
+
+[Install]
+WantedBy=graphical-session.target

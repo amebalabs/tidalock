@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "melonamin.tidalock",
+  "name": "Tidalock",
+  "version": "0.1.0",
+  "author": "melonamin",
+  "description": "Share or view a desktop over Thunderbolt.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {"barWidget": "BarWidget.qml"},
+  "barWidget": {"displayName":"Tidalock","description":"Switch between this desktop and the paired Mac","category":"Tools","allowMultiple":false,"defaultSection":"right"}
+}
