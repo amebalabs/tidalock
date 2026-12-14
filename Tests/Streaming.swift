@@ -78,6 +78,7 @@ func streamingTests() throws {
         let host = try Session(
           one, identity: first, peer: second.publicKey.rawRepresentation, host: true, offerRate: a)
         precondition(host.tileRate == want)
+        precondition(!host.nativeDisplay && host.reverseControl == nil)
         if want != nil {
           for n in sizes {
             try Data(repeating: UInt8(truncatingIfNeeded: n), count: n).withUnsafeBytes {
@@ -93,6 +94,7 @@ func streamingTests() throws {
     let viewer = try Session(
       two, identity: second, peer: first.publicKey.rawRepresentation, host: false, offerRate: b)
     precondition(viewer.tileRate == want)
+    precondition(!viewer.nativeDisplay && viewer.reverseControl == nil)
     if want != nil {
       for n in sizes {
         let data = try viewer.receiveFrame()

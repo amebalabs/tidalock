@@ -1,6 +1,6 @@
 # Tidalock
 
-Use your Mac from Omarchy or bring Omarchy into a Mac window over a direct Thunderbolt or USB4 connection. Switch direction from either menu bar. Video and input stay on the cable.
+Connect two Macs, use your Mac from Omarchy, or bring Omarchy into a Mac window over a direct Thunderbolt or USB4 connection. For Mac–Omarchy sessions, switch direction from either menu bar. Video and input stay on the cable.
 
 | From the Omarchy menu | Result |
 | --- | --- |
@@ -14,7 +14,7 @@ The Mac menu also offers full screen and disconnect. Requests from the Mac to vi
 ## Requirements
 
 - Apple silicon running macOS 14 or later with Xcode Command Line Tools.
-- Omarchy with the Quickshell bar, Rust stable, pkgconf, OpenSSL, SDL2 compatibility libraries and Zenity.
+- For Mac–Omarchy sessions, Omarchy with the Quickshell bar, Rust stable, pkgconf, OpenSSL, SDL2 compatibility libraries and Zenity.
 - A direct Thunderbolt or USB4 networking connection with IPv4 configured on both ends.
 
 **Current capture limit** — sharing Omarchy requires a single 5120 × 2880 Wayland output with wlr-screencopy v3. Control also needs virtual pointer support and access to `/dev/uinput`. Viewing the Mac works independently of this restriction. Mac capture supports up to 5120 × 2880 and negotiates up to 120 Hz. Omarchy capture targets 60 Hz.
@@ -32,6 +32,12 @@ open ~/Applications/Tidalock.app
 ```
 
 Choose **Secondary Mac** to connect to Omarchy in either direction. Allow Local Network and Screen Recording for initial Mac sharing, plus Accessibility for remote input. Viewing an already paired Omarchy machine does not require Mac capture permission. Local builds are ad hoc signed. macOS may ask again after a rebuild. Use `make package` to create a local app archive.
+
+### Mac to Mac
+
+Install Tidalock on both Macs. Choose **Main Mac** on the viewing computer and **Secondary Mac** on the computer you want to control. Connect the cable, allow Local Network on both Macs and grant Screen Recording on the Secondary Mac. For remote input, also grant Accessibility there. Click **Connect** on the Main Mac and **Pair & Allow** on the Secondary Mac.
+
+The Main Mac displays a virtual 5K desktop from the Secondary Mac. Paired Macs reconnect automatically. Use **Pause** to suspend sharing. Each installation remembers one peer, so switching an existing pairing requires **Forget Computer**.
 
 ### Omarchy
 

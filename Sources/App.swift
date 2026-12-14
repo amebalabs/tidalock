@@ -234,7 +234,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     discovery.reset()
     choosing = true
     configuring = false
-    heading("Set up Tidalock", "For Omarchy, choose Secondary Mac. You can switch directions from either menu.")
+    heading("Set up Tidalock", "Choose Main Mac to view another Mac. Choose Secondary Mac to share with a Mac or connect to Omarchy.")
     stack.addArrangedSubview(RoleButton(.main, target: self, action: #selector(selectRole(_:))))
     stack.addArrangedSubview(
       RoleButton(.secondary, target: self, action: #selector(selectRole(_:))))
@@ -443,7 +443,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   func tick() {
     desktopMenu.poll(blocked || choosing ? nil : pairing)
     if role == .secondary || statusItem?.button?.title.isEmpty == false {
-      let title = viewer != nil ? "  Omarchy" : host != nil ? "  Sharing" : ""
+      let title = active?.reverseControl != nil && viewer != nil ? "  Omarchy" : host != nil ? "  Sharing" : ""
       if statusItem?.button?.title != title { statusItem?.button?.title = title }
     }
     expireReconnectState()

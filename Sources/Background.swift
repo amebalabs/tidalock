@@ -16,7 +16,7 @@ extension Controller: NSMenuDelegate {
   }
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
-    if pairing?.role == .secondary { desktopItems(menu) }
+    if pairing?.role == .secondary, desktopMenu.connected { desktopItems(menu) }
     if configuring && viewer != nil { add("Set Up Mac Sharing…", #selector(showSharingSetup)) }
     func add(_ title: String, _ selector: Selector) {
       menu.addItem(withTitle: title, action: selector, keyEquivalent: "").target = self
