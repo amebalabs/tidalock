@@ -6,6 +6,28 @@ let width = 5120
 let height = 2880
 let strideBytes = width * 4
 let frameBytes = height * strideBytes
+// SIZE precedes an independent keyframe. Both axes and the combined allocation
+// are bounded before creating any decode surfaces.
+struct DesktopExtent: Equatable {
+  let w: Int
+  let h: Int
+  var pitch: Int { (w * 4 + 255) & ~255 }
+  var rows: Int { (h + 63) / 64 }
+  var bytes: Int { pitch * h }
+  var packetLimit: Int { 4 + w * h * 4 + rows * ((w + 127) / 128) * 8 }
+  static let fiveK = DesktopExtent(w: 5120, h: 2880)
+  private init(w: Int, h: Int) { self.w = w; self.h = h }
+  init(header: Data) throws {
+    guard header.count == 8, header.starts(with: "SIZE".utf8) else { throw Fault.invalid }
+    let bytes = [UInt8](header)
+    let w = Int(bytes[4]) * 256 + Int(bytes[5])
+    let h = Int(bytes[6]) * 256 + Int(bytes[7])
+    guard (1...8192).contains(w), (1...8192).contains(h), w * h <= 33_554_432
+    else { throw Fault.invalid }
+    self.init(w: w, h: h)
+  }
+}
+
 enum Fault: String, Error, LocalizedError {
   case bridge =
     "Connect the Macs with Thunderbolt and wait for Thunderbolt Bridge to get an IPv4 address."
@@ -258,12 +280,12 @@ final class Session {
       offset += count
     }
   }
-  func receiveFrame() throws -> Data {
-    var packet = try receive(limit: Self.chunkBytes)
+  func receiveFrame(limit: Int = Int(DSSPacketLimit)) throws -> Data {
+    var packet = try receive(limit: min(Self.chunkBytes, limit))
     if packet.count == Self.chunkBytes {
-      packet.reserveCapacity(Int(DSSPacketLimit))
+      packet.reserveCapacity(limit)
       while true {
-        let part = try receive(limit: min(Self.chunkBytes, Int(DSSPacketLimit) - packet.count))
+        let part = try receive(limit: min(Self.chunkBytes, limit - packet.count))
         packet.append(part)
         if part.count < Self.chunkBytes { break }
       }

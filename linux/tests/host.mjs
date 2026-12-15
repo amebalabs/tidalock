@@ -22,6 +22,7 @@ udp.on('message',(data,source)=>{
   if(hello.role !== 'main') return
   assert.equal(hello.service,'DSS4')
   assert.equal(hello.tiles,process.env.DSS_LEGACY ? null : 1)
+  if(process.env.DSS_HEADLESS)assert.equal(hello.adaptive,true)
   peer = Buffer.from(hello.key,'base64')
   udp.send(JSON.stringify({role:'secondary',service:'DSS4',name:'Fixture',model:'macmini',
     key:pub.toString('base64'),ready:true,tiles:1,desktop:native||reverse?1:undefined}),49378,source.address)
@@ -78,6 +79,41 @@ net.createServer(async socket=>{
   send(offer)
   if(reverse){
     assert.deepEqual(await receive(),Buffer.from([82,69,86,49,0]))
+    if(process.env.DSS_HEADLESS){
+      // Only run in a disposable compositor with no active physical outputs.
+      for(const [w,h,hz,first] of [[2940,1912,60,true],[3024,1964,120,false],[6016,3384,60,false]]){
+        const mode=join([Buffer.from('MODE'),Buffer.of(w>>8,w&255,h>>8,h&255,2,hz)])
+        send(first?join([Buffer.of(0),mode]):mode)
+        const header=join([Buffer.from('SIZE'),mode.subarray(4,8)])
+        async function frame(){
+          const parts=[]
+          for(;;){
+            const p=await receive()
+            assert(p.length<=524288)
+            parts.push(p)
+            if(p.length<524288)return join(parts)
+          }
+        }
+        let size=await frame()
+        while(!first && size.length!==8){send(Buffer.of(0));size=await frame()}
+        assert.deepEqual(size,header)
+        const packet=await frame()
+        let offset=4
+        for(let y=0;y<h;y+=64)for(let x=0;x<w;x+=128){
+          assert.equal(packet.readUInt16LE(offset),y/64*Math.max(40,Math.ceil(w/128))+x/128)
+          const n=packet.readUInt16LE(offset+2)
+          const tw=Math.min(128,w-x),th=Math.min(64,h-y)
+          assert(n>0 && (n<=tw*th*4||n===65535))
+          assert.deepEqual(packet.subarray(offset+4,offset+8),Buffer.of(0,0,tw,th))
+          offset+=8+(n===65535?4:n)
+        }
+        assert.equal(offset,packet.length)
+        send(Buffer.of(0))
+        console.log('PASS: authenticated headless keyframe',w,h,hz)
+      }
+      socket.end(()=>process.exit(0))
+      return
+    }
     send(Buffer.of(0))
     const pieces=[]
     for(;;){

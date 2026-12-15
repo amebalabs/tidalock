@@ -1,5 +1,6 @@
 mod capture;
 mod control;
+mod display;
 mod frame;
 mod input;
 mod output;
@@ -32,6 +33,7 @@ fn view(session: wire::Session, windowed: bool) -> Result<()> {
         control,
         tiled,
         extent,
+        ..
     } = session;
     let (width, height) = extent;
     let pitch = width as usize * 4;

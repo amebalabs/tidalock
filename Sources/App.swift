@@ -558,8 +558,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       hiddenViewer = false
       window.orderOut(nil)
       do {
-        try session.send(Data([control ? 1 : 0]))
-        viewer = try Viewer(session, control: control)
+        var approval = Data([control ? 1 : 0])
+        let mode = peer.info.adaptive == true ? Viewer.displayMode(Viewer.targetScreen) : nil
+        if let mode { approval.append(mode) }
+        try session.send(approval)
+        viewer = try Viewer(session, control: control, displayMode: mode)
       } catch { end(error.localizedDescription) }
       return
     }

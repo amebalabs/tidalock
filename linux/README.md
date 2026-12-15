@@ -29,7 +29,13 @@ If macOS blocks broadcast discovery, add `--peer 169.254.10.2` to any command be
 
 Close the current viewer before changing directions. Keep the MacBook open for native capture. The encoder accepts backing resolutions up to 5120 × 2880. Reconnect after changing display modes. Tidalock 5K can be retained briefly for reconnection after virtual sessions. Switching to native or reverse releases it.
 
-Reverse requires one 5120 × 2880 Wayland output with wlr-screencopy v3 and 32-bit BGRA or BGRX, as on a compatible Omarchy desktop. It targets up to 60 Hz. Control requires the Wayland virtual pointer protocol and user access to /dev/uinput. Command maps to Super, Option to Alt. macOS can reserve some shortcuts. Only start reverse control with a trusted paired Mac. Close the Mac viewer or press Ctrl+C in the Linux terminal to stop sharing. No extra inbound firewall rule is needed.
+### Headless Omarchy
+
+With current builds on both ends, use either reverse mode from a paired Mac while Omarchy is logged in. With no active monitor, Tidalock uses Hyprland’s runtime Lua API (`hyprctl eval`, tested on 0.57.2) to create a headless output named `TIDALOCK`. It leaves your configuration files alone. The output survives disconnects and follows the viewer’s screen, including Retina backing scale. A monitor hotplug retires the virtual output and the menu service retries the connection. A Hyprland config reload can clear runtime rules. Reconnect to reapply them.
+
+The target is 24–120 Hz, capped by `--hz`. Actual frame rate depends on capture, encoding and link speed. Mac modes over 8192 pixels per axis or 33,554,432 pixels total are scaled down proportionally. An existing physical monitor keeps its own mode and must fit those limits. With a v0.1.0 peer, reverse requires a 5120 × 2880 output and targets 60 Hz.
+
+Reverse requires one Wayland output with wlr-screencopy v3 and 32-bit BGRA or BGRX. Control requires the Wayland virtual pointer protocol and user access to /dev/uinput. Command maps to Super, Option to Alt. macOS can reserve some shortcuts. Only start reverse control with a trusted paired Mac. Close the Mac viewer or press Ctrl+C in the Linux terminal to stop sharing. No extra inbound firewall rule is needed.
 
 ## Connect
 
@@ -63,6 +69,8 @@ DSS_WAYLAND_TEST=1 bash tests/smoke.sh
 ```
 
 Smoke tests use isolated network namespaces, Node, Xvfb, xauth, xdotool, ImageMagick, iproute2 and a writable TMPDIR. The reverse test captures a real 5K Wayland frame and sends it to a local disposable peer. The Wayland viewer test briefly opens a window. Forward tests deliberately corrupt the final record to check authentication.
+
+Only in a disposable Hyprland session with no active monitor except FALLBACK or TIDALOCK, run `DSS_HEADLESS=1 DSS_REVERSE=1 bash tests/smoke.sh`. It creates a virtual display and verifies three authenticated keyframes through 6K on one connection.
 
 For a cross-platform codec check, build linux/tests/native.c on the Mac with `clang -O2 -I Sources Sources/Tiles.c linux/tests/native.c -lcompression -o build/native-fixture`. Save its binary stdout to a file and pass the file path on Linux as `DSS_FIXTURE=/path/to/frames cargo test --release c_encoder_fixture -- --ignored`.
 

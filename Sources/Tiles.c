@@ -545,11 +545,12 @@ typedef struct {
   const uint8_t *previous;
   const uint64_t *stale;
   Motion shift;
+  int width, height, pitch, columns;
   struct {
     const uint8_t *start;
     uint64_t changes;
     bool invalid;
-  } rows[Rows];
+  } rows[128];
 } Decode;
 
 static void decodeRow(void *context, size_t row) {
@@ -559,28 +560,31 @@ static void decodeRow(void *context, size_t row) {
     return;
   const uint8_t *p = d->rows[row].start;
   uint8_t scratch[TileBytes + 1];
-  for (int col = 0; col < Columns; ++col) {
+  for (int col = 0; col < d->columns; ++col) {
     uint64_t bit = 1ULL << col;
     if (!(mask & bit))
       continue;
     int x = col * W, y = (int)row * H;
-    int start = y * Pitch + x * 4;
+    const int tw = d->width - x < W ? d->width - x : W;
+    const int th = d->height - y < H ? d->height - y : H;
+    if (tw <= 0) break;
+    int start = y * d->pitch + x * 4;
     Record r = {0};
     if (d->rows[row].changes & bit) {
       memcpy(&r, p, sizeof(Record));
       p += sizeof(Record);
     }
-    if ((d->stale[row] & bit) && (r.w < W || r.h < H))
-      copyRect(d->out + start, Pitch, d->previous + start, Pitch, W, H);
+    if ((d->stale[row] & bit) && (r.w < tw || r.h < th))
+      copyRect(d->out + start, d->pitch, d->previous + start, d->pitch, tw, th);
     if (!r.w)
       continue;
     x += r.x;
     y += r.y;
-    uint8_t *dst = d->out + y * Pitch + x * 4;
+    uint8_t *dst = d->out + y * d->pitch + x * 4;
     int span = r.w;
     if (r.w == W && r.h == H && (!r.size || r.size == Solid)) {
       int step = r.size == Solid ? 4 : 0;
-      while (col + 1 < Columns &&
+      while (col + 1 < d->columns &&
              (d->rows[row].changes & (1ULL << (col + 1)))) {
         Record next;
         memcpy(&next, p + step, sizeof(Record));
@@ -593,12 +597,12 @@ static void decodeRow(void *context, size_t row) {
       }
     }
     if (!r.size) {
-      copyRect(dst, Pitch,
-               d->previous + (y + d->shift.dy) * Pitch + (x + d->shift.dx) * 4,
-               Pitch, span, r.h);
+      copyRect(dst, d->pitch,
+               d->previous + (y + d->shift.dy) * d->pitch + (x + d->shift.dx) * 4,
+               d->pitch, span, r.h);
     } else if (r.size == Solid) {
       for (int i = 0; i < r.h; ++i)
-        memset_pattern4(dst + i * Pitch, p, span * 4);
+        memset_pattern4(dst + i * d->pitch, p, span * 4);
       p += 4;
     } else {
       const size_t bytes = r.w * r.h * 4;
@@ -618,7 +622,7 @@ static void decodeRow(void *context, size_t row) {
         }
         tile = scratch;
       }
-      copyRect(dst, Pitch, tile, r.w * 4, r.w, r.h);
+      copyRect(dst, d->pitch, tile, r.w * 4, r.w, r.h);
       p += r.size;
     }
   }
@@ -626,28 +630,45 @@ static void decodeRow(void *context, size_t row) {
 
 bool DSSDecode(const void *packet, size_t count, void *output,
                const void *previous, const uint64_t *stale, uint64_t *changed) {
-  if (!packet || !output || !stale || !changed || count < sizeof(Motion) ||
-      count > DSSPacketLimit || output == previous)
+  return DSSDecodeExtent(packet, count, output, previous, stale, changed, Width, Height, Pitch);
+}
+
+bool DSSDecodeExtent(const void *packet, size_t count, void *output,
+                     const void *previous, const uint64_t *stale, uint64_t *changed,
+                     int width, int height, int pitch) {
+  if (width < 1 || width > 8192 || height < 1 || height > 8192 ||
+      width * height > 33554432 || pitch < width * 4 || pitch > 65536)
     return false;
-  Decode d = {.out = output, .previous = previous, .stale = stale};
+  const int cols = (width + W - 1) / W, rows = (height + H - 1) / H;
+  const int idStride = cols < Columns ? Columns : cols;
+  if (!packet || !output || !stale || !changed || count < sizeof(Motion) ||
+      count > sizeof(Motion) + (size_t)width * height * 4 + cols * rows * sizeof(Record) || output == previous)
+    return false;
+  Decode d = {.out = output, .previous = previous, .stale = stale,
+              .width = width, .height = height, .pitch = pitch, .columns = cols};
   const uint8_t *p = packet, *end = p + count;
   memcpy(&d.shift, p, sizeof(Motion));
   p += sizeof(Motion);
-  int last = -1;
+  int last = -1, records = 0;
   // Validate all coordinates and all record boundaries before parallel writes.
   while (p < end) {
     if (end - p < (ptrdiff_t)sizeof(Record))
       return false;
     Record r;
     memcpy(&r, p, sizeof(Record));
-    const int row = r.index / Columns, col = r.index % Columns;
-    if (r.index <= last || row >= Rows || !r.w || !r.h || r.x + r.w > W ||
+    const int row = r.index / idStride, col = r.index % idStride;
+    if (r.index <= last || row >= rows || col >= cols || !r.w || !r.h || r.x + r.w > W ||
         r.y + r.h > H)
       return false;
-    if (!previous && (r.index != last + 1 || r.w != W || r.h != H || !r.size))
+    const int x = col * W + r.x, y = row * H + r.y;
+    if (x + r.w > width || y + r.h > height)
       return false;
-    if (!r.size && !inside(col * W + r.x + d.shift.dx,
-                           row * H + r.y + d.shift.dy, r.w, r.h))
+    if (!previous && (!r.size || r.x || r.y ||
+        r.w != (width - x < W ? width - x : W) ||
+        r.h != (height - y < H ? height - y : H)))
+      return false;
+    if (!r.size && (x + d.shift.dx < 0 || y + d.shift.dy < 0 ||
+        x + d.shift.dx + r.w > width || y + d.shift.dy + r.h > height))
       return false;
     const int bytes =
         r.size == Solid ? 4 : (r.size > RGB ? r.size - RGB : r.size);
@@ -659,11 +680,12 @@ bool DSSDecode(const void *packet, size_t count, void *output,
     p += bytes;
     d.rows[row].changes |= 1ULL << col;
     last = r.index;
+    ++records;
   }
-  if (!previous && last != Rows * Columns - 1)
+  if (!previous && records != rows * cols)
     return false;
-  dispatch_apply_f(Rows, DISPATCH_APPLY_AUTO, &d, decodeRow);
-  for (int i = 0; i < Rows; ++i) {
+  dispatch_apply_f(rows, DISPATCH_APPLY_AUTO, &d, decodeRow);
+  for (int i = 0; i < rows; ++i) {
     if (d.rows[i].invalid)
       return false;
     changed[i] = d.rows[i].changes;

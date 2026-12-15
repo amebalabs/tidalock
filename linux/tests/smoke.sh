@@ -2,6 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ ${1:-} != isolated ]]; then
+  if [[ -n ${DSS_HEADLESS:-} ]]; then
+    [[ -n ${DSS_REVERSE:-} && -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]
+    hyprctl monitors -j | jq -e 'all(.[]; .name == "FALLBACK" or .name == "TIDALOCK")' >/dev/null
+  fi
   cargo build --release --locked
   export XDG_STATE_HOME=$(mktemp -d "${TMPDIR:?}/dss-test.XXXXXX")
   trap 'rm -rf "$XDG_STATE_HOME"' EXIT

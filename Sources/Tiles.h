@@ -34,3 +34,8 @@ size_t DSSEncode(DSSTiles *tiles, DSSImage image, DSSImage previous,
 bool DSSDecode(const void *packet, size_t count, void *output,
                const void *previous, const uint64_t stale[DSSRows],
                uint64_t changed[DSSRows]);
+
+// Variable-size BGRA surfaces use a Metal-aligned pitch and one mask per tile row.
+bool DSSDecodeExtent(const void *packet, size_t count, void *output,
+                     const void *previous, const uint64_t *stale, uint64_t *changed,
+                     int width, int height, int pitch);

@@ -153,14 +153,25 @@ final class VideoReceiver {
     self.events = events
   }
 
-  func receive(firstImage: @escaping () -> Void) throws {
+  func receive(adaptive: Bool, resized: (DesktopExtent) -> Void, firstImage: @escaping () -> Void) throws {
+    var extent = DesktopExtent.fiveK
+    if adaptive { extent = try DesktopExtent(header: session.receive(limit: 8)) }
+    var number = 0
+    while true {
+      resized(extent)
+      extent = try receiveFrames(extent, adaptive: adaptive, number: &number, firstImage: firstImage)
+    }
+  }
+
+  private func receiveFrames(_ extent: DesktopExtent, adaptive: Bool, number: inout Int,
+                             firstImage: () -> Void) throws -> DesktopExtent {
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-      pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+      pixelFormat: .bgra8Unorm, width: extent.w, height: extent.h, mipmapped: false)
     descriptor.storageMode = .shared
     descriptor.usage = .shaderRead
     let gpu = presenter.gpu
     let buffers = try (0..<4).map { _ -> MTLBuffer in
-      guard let buffer = gpu.makeBuffer(length: frameBytes, options: .storageModeShared)
+      guard let buffer = gpu.makeBuffer(length: extent.bytes, options: .storageModeShared)
       else { throw Fault.unavailable }
       return buffer
     }
@@ -168,22 +179,22 @@ final class VideoReceiver {
     let textures = try buffers.map { buffer -> MTLTexture in
       guard
         let texture = buffer.makeTexture(
-          descriptor: descriptor, offset: 0, bytesPerRow: strideBytes)
+          descriptor: descriptor, offset: 0, bytesPerRow: extent.pitch)
       else { throw Fault.unavailable }
       return texture
     }
     let slots = buffers.map {
       UnsafeMutableRawBufferPointer(start: $0.contents(), count: $0.length)
     }
-    let tiles = session.tileRate != nil ? try TileDecoder(buffers: slots) : nil
+    let tiles = session.tileRate != nil ? try TileDecoder(buffers: slots, extent: extent) : nil
     let legacy = tiles == nil ? Decoder() : nil
     let permits = buffers.map { _ in DispatchSemaphore(value: 1) }
-    var number = 0
     let decodeRate = FrameRate("Decode")
     while true {
-      try autoreleasepool {
+      let next: DesktopExtent? = try autoreleasepool {
         let packet =
-          try tiles == nil ? session.receive(limit: frameBytes + bands * 4) : session.receiveFrame()
+          try tiles == nil ? session.receive(limit: frameBytes + bands * 4) : session.receiveFrame(limit: extent.packetLimit)
+        if adaptive && packet.count == 8 { return try DesktopExtent(header: packet) }
         let slot = number % buffers.count
         let start = FrameRate.time
         let gate = permits[slot]
@@ -203,7 +214,9 @@ final class VideoReceiver {
         presenter.submit(frame)
         if number == 0 { firstImage() }
         number += 1
+        return nil
       }
+      if let next { return next }
     }
   }
 }

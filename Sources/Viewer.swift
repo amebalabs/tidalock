@@ -11,13 +11,15 @@ final class Surface: NSView {
   var buttons = Set<Int>()
   var resuming = false
   var imageRect = CGRect.zero
+  var extent = DesktopExtent.fiveK
+  var adaptive = false
   var lastSize = CGSize.zero
   override var acceptsFirstResponder: Bool { true }
   override var isOpaque: Bool { true }
 
   func setup() throws {
     let presenter = try Presenter { number, _ in
-      if number == 0 { Logger().notice("First 5K frame presented") }
+      if number == 0 { Logger().notice("First desktop frame presented") }
     }
     self.presenter = presenter
     wantsLayer = true
@@ -34,9 +36,9 @@ final class Surface: NSView {
     }
     presenter.layer.contentsScale = window?.backingScaleFactor ?? 2
     presenter.layer.drawableSize = size
-    let scale = min(bounds.width / CGFloat(width), bounds.height / CGFloat(height))
-    let w = CGFloat(width) * scale
-    let h = CGFloat(height) * scale
+    let scale = min(bounds.width / CGFloat(extent.w), bounds.height / CGFloat(extent.h))
+    let w = CGFloat(extent.w) * scale
+    let h = CGFloat(extent.h) * scale
     imageRect = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
     if size != lastSize {
       Logger().notice(
@@ -60,10 +62,20 @@ final class Surface: NSView {
 
   func start() {
     guard let presenter, let session else { return }
+    let adaptive = self.adaptive
     let receiver = VideoReceiver(session: session, presenter: presenter, events: events)
     DispatchQueue.global(qos: .userInteractive).async { [weak self] in
       do {
-        try receiver.receive {
+        try receiver.receive(adaptive: adaptive, resized: { [weak self] extent in
+          guard adaptive else { return }
+          DispatchQueue.main.async { [weak self] in
+            guard let self, Controller.shared.active === session else { return }
+            self.extent = extent
+            self.window?.contentAspectRatio = NSSize(width: CGFloat(extent.w), height: CGFloat(extent.h))
+            self.needsLayout = true
+            self.layoutSubtreeIfNeeded()
+          }
+        }) {
           DispatchQueue.main.async { [weak self] in
             guard let self, Controller.shared.active === session else { return }
             Controller.shared.waiting = false
@@ -159,13 +171,30 @@ final class Viewer: NSObject, NSWindowDelegate {
   static var targetScreen: NSScreen? {
     NSScreen.screens.first(where: { $0.localizedName.contains("Studio Display") }) ?? NSScreen.main
   }
+  // Use backing pixels for the current scaled mode, not the panel's EDID size.
+  static func displayMode(_ screen: NSScreen?) -> Data? {
+    guard let screen else { return nil }
+    let scale = max(1, min(3, Int(screen.backingScaleFactor)))
+    let points = screen.frame.size
+    let factor = min(1.0, 8192 / max(points.width, points.height) / CGFloat(scale),
+                     sqrt(33_554_432 / (points.width * points.height)) / CGFloat(scale))
+    let w = Int(points.width * factor) * scale
+    let h = Int(points.height * factor) * scale
+    guard w >= 320, h >= 320 else { return nil }
+    let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+    let refresh = id.flatMap { CGDisplayCopyDisplayMode($0.uint32Value)?.refreshRate } ?? 0
+    let rate = refresh > 0 ? Int(refresh.rounded()) : screen.maximumFramesPerSecond
+    return Data("MODE".utf8) + Data([UInt8(w >> 8), UInt8(w & 255), UInt8(h >> 8),
+      UInt8(h & 255), UInt8(scale), UInt8(rate > 0 ? min(120, max(24, rate)) : 60)])
+  }
+  private var lastMode: Data?
   var monitor: Any?
   private(set) var changingMode = false
   private var reportedAway: Bool?
   private var lastReport: TimeInterval = 0
   let win: NSWindow
   let surface = Surface(frame: NSRect(x: 0, y: 0, width: 960, height: 540))
-  init(_ session: Session, control: Bool, reusing window: NSWindow? = nil) throws {
+  init(_ session: Session, control: Bool, reusing window: NSWindow? = nil, displayMode: Data? = nil) throws {
     win =
       window
       ?? NSWindow(
@@ -175,6 +204,8 @@ final class Viewer: NSObject, NSWindowDelegate {
     super.init()
     try surface.setup()
     surface.resuming = window != nil
+    lastMode = displayMode
+    surface.adaptive = displayMode != nil
     surface.session = session
     surface.canControl = control
     win.title = control ? "Tidalock" : "Tidalock — View Only"
@@ -211,6 +242,13 @@ final class Viewer: NSObject, NSWindowDelegate {
   func windowDidDeminiaturize(_ note: Notification) { surface.updateViewport() }
   func reportActivity(away: Bool) {
     guard let session = surface.session, session.tileRate != nil else { return }
+    // Called by the controller timer, including while the desktop is static.
+    if lastMode != nil, !changingMode, let mode = Self.displayMode(win.screen), mode != lastMode {
+      lastMode = mode
+      surface.events.async {
+        do { try session.send(mode) } catch { report(session, error.localizedDescription) }
+      }
+    }
     let now = ProcessInfo.processInfo.systemUptime
     guard reportedAway != away || now - lastReport >= 5 else { return }
     lastReport = now

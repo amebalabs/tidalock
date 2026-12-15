@@ -69,29 +69,33 @@ final class TileEncoder {
 // display buffers. A skipped presentation still advances the decode reference.
 final class TileDecoder {
   private var stale: [[UInt64]]
-  private var changed = [UInt64](repeating: 0, count: Damage.rowCount)
+  private var changed: [UInt64]
+  private let extent: DesktopExtent
   private var previous: Int?
   private let buffers: [UnsafeMutableRawBufferPointer]
 
   // The caller owns the storage and keeps it alive throughout decode.
-  init(buffers: [UnsafeMutableRawBufferPointer]) throws {
+  init(buffers: [UnsafeMutableRawBufferPointer], extent: DesktopExtent = .fiveK) throws {
     guard buffers.count >= 2,
-      buffers.allSatisfy({ $0.count >= frameBytes && $0.baseAddress != nil }),
+      buffers.allSatisfy({ $0.count >= extent.bytes && $0.baseAddress != nil }),
       Set(buffers.map { $0.baseAddress }).count == buffers.count
     else { throw Fault.invalid }
     self.buffers = buffers
-    stale = Array(repeating: Damage.full.rows, count: buffers.count)
+    self.extent = extent
+    changed = Array(repeating: 0, count: extent.rows)
+    stale = Array(repeating: Array(repeating: UInt64.max, count: extent.rows), count: buffers.count)
   }
 
   func decode(_ packet: Data, into slot: Int) throws {
     guard buffers.indices.contains(slot), slot != previous else { throw Fault.invalid }
     let reference = previous.flatMap { buffers[$0].baseAddress }
     let valid = packet.withUnsafeBytes {
-      DSSDecode(
-        $0.baseAddress, $0.count, buffers[slot].baseAddress, reference, stale[slot], &changed)
+      DSSDecodeExtent(
+        $0.baseAddress, $0.count, buffers[slot].baseAddress, reference, stale[slot], &changed,
+        Int32(extent.w), Int32(extent.h), Int32(extent.pitch))
     }
     guard valid else {
-      stale[slot] = Damage.full.rows
+      stale[slot] = Array(repeating: UInt64.max, count: extent.rows)
       throw Fault.invalid
     }
     for i in buffers.indices {

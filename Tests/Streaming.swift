@@ -3,6 +3,35 @@ import CryptoKit
 import Foundation
 
 func streamingTests() throws {
+  for (w, h) in [(130, 65), (2940, 1912), (3024, 1964), (6016, 3384), (8192, 320)] {
+    let header = Data("SIZE".utf8) + Data([UInt8(w >> 8), UInt8(w & 255), UInt8(h >> 8), UInt8(h & 255)])
+    let extent = try DesktopExtent(header: header)
+    let stride = max(40, (w + 127) / 128)
+    var packet = Data(count: 4)
+    for row in 0..<extent.rows {
+      for col in 0..<((w + 127) / 128) {
+        let id = row * stride + col
+        packet.append(contentsOf: [UInt8(id & 255), UInt8(id >> 8), 255, 255, 0, 0,
+          UInt8(min(128, w - col * 128)), UInt8(min(64, h - row * 64)), 10, 20, 30, 255])
+      }
+    }
+    let slots = (0..<2).map { _ in
+      UnsafeMutableRawBufferPointer.allocate(byteCount: extent.bytes, alignment: 256)
+    }
+    defer { slots.forEach { $0.deallocate() } }
+    let decoder = try TileDecoder(buffers: slots, extent: extent)
+    rejects { try decoder.decode(Data(packet.dropLast(12)), into: 0) }
+    try decoder.decode(packet, into: 0)
+    try decoder.decode(Data(count: 4), into: 1)
+    let last = (h - 1) * extent.pitch + (w - 1) * 4
+    precondition(slots[0][last] == 10 && slots[1][last + 2] == 30)
+    var invalid = packet
+    invalid[invalid.count - 5] += 1
+    rejects { try decoder.decode(invalid, into: 0) }
+  }
+  rejects { _ = try DesktopExtent(header: Data("SIZE    ".utf8)) }
+  rejects { _ = try DesktopExtent(header: Data(count: 8)) }
+  print("PASS adaptive reverse frames, aligned pitch, edge tiles and 6K")
   // A native Retina surface may end in the middle of a tile. Keep the
   // fixed wire column stride while limiting reads to the active pixels.
   do {

@@ -35,7 +35,15 @@ You’ll need the Quickshell bar, Rust stable, pkgconf, OpenSSL and SDL2 compati
 
 The installer builds the Rust client, adds the monitor icon beside the network indicator and sets up the menu connection at login. Screen sharing starts only on request.
 
-**Capture limit** — sharing Omarchy requires a single 5120 × 2880 Wayland output with wlr-screencopy v3. Control also needs virtual pointer support and access to `/dev/uinput`. Viewing a Mac works at other local resolutions. Mac capture supports up to 5120 × 2880 and negotiates up to 120 Hz. Omarchy capture targets 60 Hz.
+### Use Omarchy without a monitor
+
+Build both apps from this source revision. The v0.1.0 release requires one 5120 × 2880 output when sharing Omarchy.
+
+Pair the computers and leave your Omarchy desktop logged in. With the PC monitor unplugged, start viewing or controlling Omarchy from the Mac menu. Tidalock creates a virtual Hyprland display that follows the Mac screen hosting the viewer. Move the window to another screen or change macOS display scaling to update the desktop. Full screen gives you the closest pixel match.
+
+The virtual display stays active across disconnects to keep your windows and workspaces available. Connecting a physical monitor retires the virtual display. Tidalock then shares the physical monitor at its current resolution. This requires a running Hyprland session and does not sign you in or unlock the PC.
+
+Sharing requires one active output, wlr-screencopy v3 and, for control, virtual pointer support and access to `/dev/uinput`. See [display limits and testing](linux/README.md#headless-omarchy) for details. Mac capture still supports up to 5120 × 2880 at up to 120 Hz.
 
 ## Pair the computers
 

@@ -89,7 +89,7 @@ fn discover(
     let udp: UdpSocket = s.into();
     udp.set_read_timeout(Some(Duration::from_millis(900)))?;
     let beacon = serde_json::to_vec(
-        &json!({"role":"main","service":"DSS4","ready":true,"model":"desktopcomputer","name":"Omarchy","tiles":advertise_tiles.then_some(1),"key":base64::encode_block(public)}),
+        &json!({"role":"main","service":"DSS4","ready":true,"model":"desktopcomputer","name":"Omarchy","adaptive":true,"tiles":advertise_tiles.then_some(1),"key":base64::encode_block(public)}),
     )?;
     if let Some(ip) = direct {
         let peer = pin.context("--peer requires an existing pairing")?;
@@ -169,7 +169,9 @@ pub struct Session {
     pub tx: Channel,
     pub control: bool,
     pub tiled: bool,
+    pub max_hz: u8,
     pub extent: (u32, u32),
+    pub display: Option<crate::display::Mode>,
 }
 pub fn connect(
     device: &str,
@@ -247,11 +249,15 @@ pub fn connect(
         eprintln!("Approve Omarchy with Pair & Allow on the directly connected Mac.");
     }
     rx.socket.set_read_timeout(Some(Duration::from_secs(120)))?;
-    let control = match rx.recv(1)?.as_slice() {
-        [0] => false,
-        [1] => true,
+    let approval = rx.recv(if reverse { 11 } else { 1 })?;
+    let control = match approval.first() {
+        Some(0) => false,
+        Some(1) => true,
         _ => bail!("invalid approval"),
     };
+    let display = (approval.len() > 1)
+        .then(|| crate::display::Mode::parse(&approval[1..]))
+        .transpose()?;
     if saved.is_none() {
         let mut file = fs::OpenOptions::new()
             .write(true)
@@ -287,7 +293,9 @@ pub fn connect(
         tx,
         control,
         tiled: tiles,
+        max_hz: negotiated.unwrap_or(60),
         extent,
+        display,
     })
 }
 
