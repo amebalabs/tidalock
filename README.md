@@ -27,7 +27,7 @@ Or [download Tidalock.zip](https://github.com/amebalabs/tidalock/releases/latest
 
 ### Omarchy
 
-You’ll need the Quickshell bar, Rust stable, pkgconf, OpenSSL and SDL2 compatibility libraries. Extract the [v0.1.0 source archive](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.1.0.tar.gz) and run the installer from its root.
+You’ll need the Quickshell bar, Rust stable, pkgconf, OpenSSL and SDL2 compatibility libraries. Extract the [v0.2.0 source archive](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.2.0.tar.gz) and run the installer from its root.
 
 ```sh
 ./linux/desktop/install.sh
@@ -37,7 +37,7 @@ The installer builds the Rust client, adds the monitor icon beside the network i
 
 ### Use Omarchy without a monitor
 
-Build both apps from this source revision. The v0.1.0 release requires one 5120 × 2880 output when sharing Omarchy.
+Install v0.2.0 or later on both computers. The v0.1.0 release requires one 5120 × 2880 output when sharing Omarchy.
 
 Pair the computers and leave your Omarchy desktop logged in. With the PC monitor unplugged, start viewing or controlling Omarchy from the Mac menu. Tidalock creates a virtual Hyprland display that follows the Mac screen hosting the viewer. Move the window to another screen or change macOS display scaling to update the desktop. Full screen gives you the closest pixel match.
 
