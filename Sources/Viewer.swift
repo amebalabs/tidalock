@@ -13,7 +13,7 @@ final class Surface: NSView {
   }()
   var canControl = false
   var buttons = Set<Int>()
-  var heldCommand: UInt16?
+  var heldCommands = Set<UInt16>()
   var resuming = false
   var imageRect = CGRect.zero
   var extent = DesktopExtent.fiveK
@@ -90,8 +90,7 @@ final class Surface: NSView {
             guard let self, Controller.shared.active === session else { return }
             self.extent = extent
             self.window?.contentAspectRatio = NSSize(width: CGFloat(extent.w), height: CGFloat(extent.h))
-            self.needsLayout = true
-            self.layoutSubtreeIfNeeded()
+            self.refreshDisplay()
           }
         }) {
           DispatchQueue.main.async { [weak self] in
@@ -146,12 +145,9 @@ final class Surface: NSView {
       guard e.window == window || e.windowNumber <= 0,
         let key = Input.keyboard(e, focused: hasKeyboardFocus, remoteMac: session.reverseControl == nil)
       else { return e }
-      if key.kind == .flags {
-        if !e.modifierFlags.contains(.command) {
-          heldCommand = nil
-        } else if key.key == 54 || key.key == 55 {
-          heldCommand = key.key
-        }
+      if key.kind == .flags && (key.key == 54 || key.key == 55) {
+        if !e.modifierFlags.contains(.command) { heldCommands.removeAll() }
+        else if !heldCommands.insert(key.key).inserted { heldCommands.remove(key.key) }
       }
       send(key)
       return nil
@@ -260,50 +256,36 @@ final class Viewer: NSObject, NSWindowDelegate {
     !stopped && surface.canControl && surface.session?.reverseControl == nil
   }
 
-  private var lastSwipeCheck: TimeInterval = 0
-  func checkSwipeAccess() {
+  private var lastShortcutCheck: TimeInterval = 0
+  func checkShortcutAccess() {
     // An Accessibility grant can arrive after the viewer regained focus.
     let now = ProcessInfo.processInfo.systemUptime
-    guard now - lastSwipeCheck >= 2 else { return }
-    lastSwipeCheck = now
-    guard controlsMac, surface.hasKeyboardFocus,
-      UserDefaults.standard.bool(forKey: DesktopSwipe.preference) else { return }
-    if desktopSwipes.running != AXIsProcessTrusted() { updateShortcuts() }
+    guard now - lastShortcutCheck >= 2 else { return }
+    lastShortcutCheck = now
+    updateShortcuts()
   }
 
-  func updateShortcuts() {
-    guard controlsMac, surface.hasKeyboardFocus, AXIsProcessTrusted() else {
-      restoreShortcuts()
-      return
-    }
-    if UserDefaults.standard.bool(forKey: DesktopSwipe.preference) {
+  func updateShortcuts(suspend: Bool = false) {
+    let allowed = !suspend && controlsMac && surface.hasKeyboardFocus && AXIsProcessTrusted()
+    if allowed && UserDefaults.standard.bool(forKey: DesktopSwipe.preference) {
       desktopSwipes.start(self)
     } else {
       desktopSwipes.stop()
     }
-    if !forwardSystemShortcuts {
-      restoreSystemKeys()
-    } else if hotKeyMode == nil {
-      hotKeyMode = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
-    }
-  }
-
-  private func restoreShortcuts() {
-    desktopSwipes.stop()
-    restoreSystemKeys()
-  }
-
-  private func restoreSystemKeys() {
-    if let hotKeyMode {
+    if allowed && forwardSystemShortcuts {
+      if hotKeyMode == nil {
+        hotKeyMode = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
+      }
+    } else if let hotKeyMode {
       PopSymbolicHotKeyMode(hotKeyMode)
       self.hotKeyMode = nil
     }
   }
 
   func resignControl() {
-    restoreShortcuts()
+    updateShortcuts(suspend: true)
     surface.buttons.removeAll()
-    surface.heldCommand = nil
+    surface.heldCommands.removeAll()
     surface.send(Input(kind: .release))
   }
 
@@ -341,25 +323,19 @@ final class Viewer: NSObject, NSWindowDelegate {
     // Called by the controller timer, including while the desktop is static.
     if lastMode != nil, !changingMode, let mode = Self.displayMode(win.screen), mode != lastMode {
       lastMode = mode
-      surface.events.async {
-        do { try session.send(mode) } catch { report(session, error.localizedDescription) }
-      }
+      surface.events.submit(mode)
     }
     let now = ProcessInfo.processInfo.systemUptime
     guard reportedAway != away || now - lastReport >= 5 else { return }
     lastReport = now
     reportedAway = away
-    surface.events.async {
-      do { try session.send(away ? ViewerActivity.away : ViewerActivity.busy) } catch {
-        report(session, error.localizedDescription)
-      }
-    }
+    surface.events.submit(away ? ViewerActivity.away : ViewerActivity.busy)
   }
   func stop(keepingWindow: Bool = false) {
     // The window may already belong to a replacement viewer.
     guard !stopped else { return }
     stopped = true
-    restoreShortcuts()
+    updateShortcuts(suspend: true)
     if let monitor {
       self.monitor = nil
       NSEvent.removeMonitor(monitor)

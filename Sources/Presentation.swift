@@ -160,14 +160,6 @@ final class VideoReceiver {
     self.events = events
   }
 
-  private func acknowledge() {
-    events.async { [session] in
-      do { try session.send(Session.decoded) } catch {
-        report(session, error.localizedDescription)
-      }
-    }
-  }
-
   func receive(adaptive: Bool, resized: (DesktopExtent) -> Void, firstImage: @escaping () -> Void) throws {
     var extent = DesktopExtent.fiveK
     if adaptive { extent = try DesktopExtent(header: session.receive(limit: 8)) }
@@ -215,7 +207,7 @@ final class VideoReceiver {
         if tiles?.canReuseImage(for: packet) == true {
           // Keep the decoder's reference and next destination in sync.
           // Even a zero-change packet consumes one host ACK credit.
-          acknowledge()
+          events.submit(Session.decoded)
           decodeRate.mark(size: packet.count, started: start)
           presenter.submit(nil, number: number)
           number += 1
@@ -227,7 +219,7 @@ final class VideoReceiver {
         gate.wait()
         if let tiles {
           try tiles.decode(packet, into: slot)
-          acknowledge()
+          events.submit(Session.decoded)
         } else if let legacy {
           try legacy.decode(packet, into: buffers[slot].contents())
         }

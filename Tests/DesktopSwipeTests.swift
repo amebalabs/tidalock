@@ -105,9 +105,28 @@ func testDesktopSwipes() throws {
     precondition(inverted(sample(8, axis: axis)) == .consume)
   }
 
+  for flag: CGEventFlags in [.maskControl, .maskAlternate, .maskShift] {
+    precondition(route(sample(1, flags: flag)) == .local)
+    precondition(route(sample(1)) == .consume)
+    precondition(route(sample(2, x: 0.6, flags: flag)) == .consume)
+    precondition(route(sample(4, v: 1)) == .consume)
+  }
+  let began = sample(1), stale = sample(4, v: 1)
+  stale.timestamp = began.timestamp + 3_000_000_000
+  precondition(route(began) == .consume && route(stale) == .consume)
+
   let suite = "Tidalock.DesktopTests." + UUID().uuidString
   let defaults = UserDefaults(suiteName: suite)!
   defer { defaults.removePersistentDomain(forName: suite) }
+  precondition(SwipeMode.selected(in: defaults) == .never)
+  defaults.set(true, forKey: DesktopSwipe.preference)
+  precondition(SwipeMode.selected(in: defaults) == .withoutCommand)
+  defaults.set(true, forKey: DesktopSwipe.requireCommand)
+  precondition(SwipeMode.selected(in: defaults) == .withCommand)
+  for mode in SwipeMode.allCases {
+    mode.save(in: defaults)
+    precondition(SwipeMode.selected(in: defaults) == mode)
+  }
   let decoder = JSONDecoder(), encoder = JSONEncoder()
   for (action, arrow): (RemoteDesktopAction, UInt16) in [
     (.previous, 123), (.next, 124), (.appExpose, 125), (.missionControl, 126),

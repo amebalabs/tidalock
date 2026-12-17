@@ -129,6 +129,12 @@ final class InputQueue {
     }
   }
 
+  func submit(_ packet: Data) {
+    async {
+      do { try self.send(packet) } catch { self.onError(error) }
+    }
+  }
+
   func submit(_ input: Input) {
     guard input.kind == .move else {
       async { self.write(input) }

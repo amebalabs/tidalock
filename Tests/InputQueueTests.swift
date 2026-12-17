@@ -10,7 +10,7 @@ func testInputQueue() throws {
   for index in 1...1000 {
     queue.submit(Input(kind: .move, x: Double(index) / 1000, y: 0.25, dx: 1, dy: -0.5))
   }
-  queue.async { packets.append(Session.decoded) }
+  queue.submit(Session.decoded)
   queue.submit(Input(kind: .move, x: 0.4, dx: 4))
   queue.submit(Input(kind: .down))
   queue.submit(Input(kind: .drag, dx: 2))

@@ -1,13 +1,9 @@
 import AppKit
 
-extension Controller: NSMenuItemValidation {
+extension Controller {
   var canScale: Bool {
     role == .secondary && !blocked && !choosing && viewer == nil
       && (idle || host?.session.nativeDisplay == false)
-  }
-
-  func validateMenuItem(_ item: NSMenuItem) -> Bool {
-    item.action != #selector(showScalePanel) || canScale
   }
 
   @objc func showScalePanel() {

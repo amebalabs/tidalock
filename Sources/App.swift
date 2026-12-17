@@ -110,32 +110,20 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var waiting = false
   func applicationDidFinishLaunching(_ notification: Notification) {
     let bar = NSMenu()
-    func submenu(_ title: String) -> NSMenu {
-      let menu = NSMenu(title: title)
-      let root = NSMenuItem()
-      root.submenu = menu
-      bar.addItem(root)
-      return menu
-    }
-    let main = submenu("Tidalock")
+    let main = bar.submenu("Tidalock")
     updates = Updates(
       canRestart: { [weak self] in self?.safeToRestart ?? false },
       saveState: { [weak self] in self?.prepareForUpdate() })
     updates?.addItems(to: main)
     if updates != nil { main.addItem(.separator()) }
-    main.addItem(
-      withTitle: "Change Mac Role…", action: #selector(choose), keyEquivalent: ""
-    ).target = self
-    main.addItem(
-      withTitle: "Virtual Display Settings…", action: #selector(showScalePanel), keyEquivalent: ","
-    ).target = self
-    main.addItem(withTitle: "Forget Computer…", action: #selector(forget), keyEquivalent: "")
-      .target = self
+    main.command("Change Mac Role…", self, #selector(choose))
+    main.command("Virtual Display Settings…", self, #selector(showScalePanel), key: ",")
+    main.command("Forget Computer…", self, #selector(forget))
     main.addItem(.separator())
     main.addItem(
       withTitle: "Quit Tidalock", action: #selector(NSApplication.terminate(_:)),
       keyEquivalent: "q")
-    let view = submenu("Window")
+    let view = bar.submenu("Window")
     view.addItem(
       withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)),
       keyEquivalent: "f"
@@ -401,6 +389,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       home()
       return
     }
+    requestAccess(step)
+    refreshAccess()
+  }
+  func requestAccess(_ step: SetupStep) {
     if permissionAttempt == step {
       let pane = step == .screen ? "Privacy_ScreenCapture" : "Privacy_Accessibility"
       NSWorkspace.shared.open(
@@ -408,7 +400,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       return
     }
     permissionAttempt = step
-    drawPermissions(step)
+    if viewer == nil { drawPermissions(step) }
     // Let macOS show its consent dialog. Opening another pane at the same
     // time can cover that dialog on a headless Mac.
     if step == .screen {
@@ -416,7 +408,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     } else {
       _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
     }
-    refreshAccess()
   }
   func refreshAccess() {
     guard !blocked, idle, !choosing, role == .secondary else { return }
@@ -513,7 +504,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if !idle {
       restoreViewerMode()
       host?.checkCapture()
-      viewer?.checkSwipeAccess()
+      viewer?.checkShortcutAccess()
       viewer?.reportActivity(away: viewerAway)
       // TCP keepalives detect a lost cable even when the desktop is still.
       // Discovery packets can be delayed while either app is in the background.

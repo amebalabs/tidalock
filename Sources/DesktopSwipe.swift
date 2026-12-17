@@ -6,13 +6,6 @@ import Foundation
 enum DesktopBinding: String, CaseIterable {
   case f12 = "remoteMissionControlF12"
   case option = "remoteSpacesWithOption"
-
-  var title: String {
-    switch self {
-    case .f12: return "Use F12 for Mission Control"
-    case .option: return "Use ⌃⌥← and ⌃⌥→ to Switch Desktops"
-    }
-  }
 }
 
 enum RemoteDesktopAction: Int {
@@ -45,12 +38,30 @@ enum RemoteDesktopAction: Int {
   }
 }
 
+// Keep the two existing preferences so upgrading preserves either routing choice.
+enum SwipeMode: String, CaseIterable {
+  case never = "Never"
+  case withCommand = "With ⌘ Held"
+  case withoutCommand = "Without ⌘ Held"
+
+  static func selected(in defaults: UserDefaults) -> Self {
+    guard defaults.bool(forKey: DesktopSwipe.preference) else { return .never }
+    return defaults.bool(forKey: DesktopSwipe.requireCommand) ? .withCommand : .withoutCommand
+  }
+
+  func save(in defaults: UserDefaults) {
+    defaults.set(self != .never, forKey: DesktopSwipe.preference)
+    defaults.set(self == .withCommand, forKey: DesktopSwipe.requireCommand)
+  }
+}
+
 // Native Spaces gestures go to the Dock before an NSView receives swipes.
 // Undocumented field references: github.com/julienR2/spaceflick,
 // github.com/oomol-lab/dockswipe and github.com/joshuarli/iss.
 struct DesktopSwipe {
   static let preference = "forwardDesktopSwipes"
   static let requireCommand = "requireCommandForRemoteSwipes"
+  static let conflicts: CGEventFlags = [.maskControl, .maskAlternate, .maskShift]
   static let gesture: UInt32 = 29
   static let dock: UInt32 = 30
   static let mask = (CGEventMask(1) << gesture) | (CGEventMask(1) << dock)
@@ -90,10 +101,11 @@ struct DesktopSwipe {
       let phase = Phase(rawValue: event.getIntegerValueField(CGEventField(rawValue: 132)!))
     else { return .local }
 
+    let allowed = event.flags.intersection(Self.conflicts).isEmpty && eligible()
     if phase == .began {
       // Ownership stays fixed until lift, even if Command changes mid-swipe.
       captured = nil
-      guard eligible() else { return .local }
+      guard allowed else { return .local }
       let command = event.flags.contains(.maskCommand) || commandHeld()
       guard command == requireCommand() else { return .local }
       captured = axis
@@ -101,9 +113,11 @@ struct DesktopSwipe {
       progress = 0
     }
     guard captured == axis else { return .local }
+    // Expire abandoned gestures and keep partial swipes out of the Dock.
+    if !allowed || (phase != .began && event.timestamp &- lastDockTime > 2_000_000_000) {
+      cancelled = true
+    }
     lastDockTime = event.timestamp
-    // Once the Dock missed the start, never pass it a partial gesture.
-    if phase != .began && !eligible() { cancelled = true }
     if phase == .cancelled || cancelled {
       if phase == .ended || phase == .cancelled { captured = nil }
       return .consume

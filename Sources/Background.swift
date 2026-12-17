@@ -3,7 +3,32 @@ import CryptoKit
 import OSLog
 import ServiceManagement
 
-extension Controller: NSMenuDelegate {
+extension NSMenu {
+  func submenu(_ title: String) -> NSMenu {
+    let child = NSMenu(title: title)
+    addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = child
+    return child
+  }
+
+  @discardableResult
+  func command(_ title: String, _ target: AnyObject, _ action: Selector, key: String = "") -> NSMenuItem {
+    let item = addItem(withTitle: title, action: action, keyEquivalent: key)
+    item.target = target
+    return item
+  }
+}
+
+extension Controller: NSMenuDelegate, NSMenuItemValidation {
+  func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    switch item.action {
+    case #selector(showScalePanel): return canScale
+    case #selector(choose): return idle && !blocked
+    case #selector(forget): return pairing != nil
+    case #selector(remoteDesktopAction(_:)): return viewer?.canSendDesktopAction == true
+    default: return true
+    }
+  }
+
   func installMenu() {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     item.button?.image = NSImage(
@@ -22,19 +47,20 @@ extension Controller: NSMenuDelegate {
     }
     if pairing?.role == .secondary, desktopMenu.connected { desktopItems(menu) }
     if configuring && viewer != nil { add("Set Up Mac Sharing…", #selector(showSharingSetup)) }
-    func add(_ title: String, _ selector: Selector) {
-      menu.addItem(withTitle: title, action: selector, keyEquivalent: "").target = self
+    @discardableResult
+    func add(_ title: String, _ selector: Selector) -> NSMenuItem {
+      menu.command(title, self, selector)
     }
     if viewer == nil || role != .secondary {
       add(viewer == nil ? "Open Tidalock" : "Show Remote Desktop", #selector(showApp))
     }
     if let viewer, viewer.controlsMac {
-      addRemoteDesktops(to: menu, viewer: viewer)
+      populateRemoteDesktops(menu.submenu(remoteDesktopsMenu.title), viewer: viewer)
       if AXIsProcessTrusted() {
-        add("Send System Shortcuts to Remote Mac", #selector(toggleSystemShortcuts))
-        menu.items.last?.state = viewer.forwardSystemShortcuts ? .on : .off
+        add("Send System Shortcuts to Remote Mac", #selector(toggleSystemShortcuts)).state =
+          viewer.forwardSystemShortcuts ? .on : .off
       } else {
-        add("Enable Remote System Shortcuts…", #selector(enableSystemShortcuts))
+        add(accessibilityTitle, #selector(enableSystemShortcuts))
       }
     }
     if canScale { add("Virtual Display Settings…", #selector(showScalePanel)) }
@@ -47,8 +73,7 @@ extension Controller: NSMenuDelegate {
     if status == .requiresApproval {
       add("Approve Login Item…", #selector(loginSettings))
     } else {
-      add("Open at Login", #selector(toggleLogin))
-      menu.items.last?.state = status == .enabled ? .on : .off
+      add("Open at Login", #selector(toggleLogin)).state = status == .enabled ? .on : .off
     }
     if idle && !blocked { add("Change Mac Role…", #selector(choose)) }
     if let updates {
@@ -63,10 +88,13 @@ extension Controller: NSMenuDelegate {
     viewer.forwardSystemShortcuts.toggle()
     viewer.updateShortcuts()
   }
+  var accessibilityTitle: String {
+    permissionAttempt == .input ? "Open Accessibility Settings…" : "Allow Accessibility on This Mac…"
+  }
+
   @objc func enableSystemShortcuts() {
     guard viewer?.controlsMac == true else { return }
-    _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-    viewer?.updateShortcuts()
+    requestAccess(.input)
   }
   @objc func showSharingSetup() {
     NSApp.activate(ignoringOtherApps: true)

@@ -7,8 +7,6 @@ final class DesktopSwipeTap {
   private var source: CFRunLoopSource?
   private weak var viewer: Viewer?
   private var swipe = DesktopSwipe()
-  private(set) var unavailable = false
-  private(set) var lastAction: RemoteDesktopAction?
   var running: Bool {
     guard let port else { return false }
     return CFMachPortIsValid(port) && CGEvent.tapIsEnabled(tap: port)
@@ -18,7 +16,6 @@ final class DesktopSwipeTap {
     guard !running else { return }
     stop()
     self.viewer = viewer
-    unavailable = true
     guard let tap = CGEvent.tapCreate(
       tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
       eventsOfInterest: DesktopSwipe.mask,
@@ -36,7 +33,6 @@ final class DesktopSwipeTap {
     self.source = source
     CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
     CGEvent.tapEnable(tap: tap, enable: true)
-    unavailable = !running
   }
 
   private func consume(_ type: CGEventType, _ event: CGEvent) -> Bool {
@@ -45,7 +41,6 @@ final class DesktopSwipeTap {
       if let port, viewer?.surface.hasKeyboardFocus == true, AXIsProcessTrusted() {
         CGEvent.tapEnable(tap: port, enable: true)
       }
-      unavailable = !running
       return false
     }
     guard let viewer else { return false }
@@ -58,7 +53,6 @@ final class DesktopSwipeTap {
     case .consume: return true
     case .send(let action):
       viewer.sendDesktopAction(action)
-      lastAction = action
       return true
     }
   }
@@ -75,21 +69,25 @@ final class DesktopSwipeTap {
 }
 
 extension Viewer {
-  var acceptsDesktopSwipe: Bool {
+  var canSendDesktopAction: Bool {
     let app = Controller.shared
-    guard controlsMac, app.viewer === self, app.active === surface.session,
-      surface.hasKeyboardFocus, surface.buttons.isEmpty else { return false }
+    return controlsMac && app.viewer === self && app.active === surface.session
+      && !app.waiting && !app.sleeping && !app.sessionInactive && surface.buttons.isEmpty
+      && surface.heldCommands.count < 2
+      && CGEventSource.flagsState(.combinedSessionState).intersection(DesktopSwipe.conflicts).isEmpty
+  }
+
+  var acceptsDesktopSwipe: Bool {
+    guard canSendDesktopAction, surface.hasKeyboardFocus else { return false }
     let point = surface.convert(win.mouseLocationOutsideOfEventStream, from: nil)
     return surface.imageRect.contains(point)
   }
 
   func sendDesktopAction(_ action: RemoteDesktopAction) {
-    let app = Controller.shared
-    guard controlsMac, app.viewer === self, app.active === surface.session, !app.waiting,
-      !app.sleeping, !app.sessionInactive, surface.buttons.isEmpty else { return }
+    guard canSendDesktopAction else { return }
     // Position the pointer in the remote Spaces bar for the Add (+) button.
     if action == .missionControl { surface.send(Input(kind: .move, x: 0.5, y: 0.01)) }
-    for input in action.inputs(using: .standard, heldCommand: surface.heldCommand) {
+    for input in action.inputs(using: .standard, heldCommand: surface.heldCommands.first) {
       surface.send(input)
     }
   }
@@ -103,98 +101,63 @@ extension Controller {
     bar.addItem(remoteDesktopsItem)
   }
 
-  func addRemoteDesktops(to menu: NSMenu, viewer: Viewer) {
-    let root = menu.addItem(withTitle: "Remote Desktops", action: nil, keyEquivalent: "")
-    let controls = NSMenu(title: root.title)
-    root.submenu = controls
-    populateRemoteDesktops(controls, viewer: viewer)
-  }
-
-  func populateRemoteDesktops(_ controls: NSMenu, viewer: Viewer) {
-    func item(_ label: String, _ action: Selector) -> NSMenuItem {
-      let entry = controls.addItem(withTitle: label, action: action, keyEquivalent: "")
-      entry.target = self
-      return entry
-    }
-    let toggle = item("Swipe Between Remote Desktops", #selector(toggleDesktopSwipes))
-    let enabled = UserDefaults.standard.bool(forKey: DesktopSwipe.preference)
-    toggle.state = enabled ? .on : .off
-    func hint(_ label: String) {
-      controls.addItem(withTitle: label, action: nil, keyEquivalent: "")
-    }
-    if enabled {
-      let requireCommand = UserDefaults.standard.bool(forKey: DesktopSwipe.requireCommand)
-      let mode = item("Require ⌘ for Remote Swipes", #selector(toggleSwipeCommand))
-      mode.state = requireCommand ? .on : .off
-      if !AXIsProcessTrusted() {
-        _ = item("Allow Accessibility on This Mac…", #selector(enableSystemShortcuts))
-      } else if viewer.desktopSwipes.unavailable {
-        hint("Swipes unavailable. Click the viewer to retry.")
-      } else if !viewer.desktopSwipes.running {
-        hint("Click the remote desktop to activate swipes")
-      } else {
-        hint(requireCommand
-          ? "Listening for ⌘ swipes · Plain swipes stay local"
-          : "Listening for swipes · Hold ⌘ for this Mac")
-      }
-      switch viewer.desktopSwipes.lastAction {
-      case .missionControl: hint("Last swipe sent to Mission Control")
-      case .appExpose: hint("Last swipe sent to App Exposé")
-      case .previous: hint("Last swipe sent to Previous Desktop")
-      case .next: hint("Last swipe sent to Next Desktop")
-      case nil: break
-      }
-    } else {
-      hint("Swipes stay on this Mac")
-    }
-    controls.addItem(.separator())
-    for (title, action): (String, RemoteDesktopAction) in [
-      ("Add Desktop in Mission Control…", .missionControl),
-      ("Previous Desktop", .previous), ("Next Desktop", .next),
+  func populateRemoteDesktops(_ menu: NSMenu, viewer: Viewer) {
+    let defaults = UserDefaults.standard
+    for (title, symbol, action): (String, String, RemoteDesktopAction) in [
+      ("Previous Desktop", "chevron.left", .previous),
+      ("Next Desktop", "chevron.right", .next),
+      ("Mission Control", "rectangle.3.group", .missionControl),
+      ("App Exposé", "macwindow.on.rectangle", .appExpose),
     ] {
-      item(title, #selector(remoteDesktopAction(_:))).tag = action.rawValue
+      let item = menu.command(title, self, #selector(remoteDesktopAction(_:)))
+      item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      item.tag = action.rawValue
+      if action == .missionControl { item.toolTip = "Click + in the Spaces bar to add a desktop." }
     }
-    controls.addItem(.separator())
-    let shortcuts = NSMenu(title: "Shared Mac Shortcuts")
-    controls.addItem(withTitle: shortcuts.title, action: nil, keyEquivalent: "").submenu = shortcuts
-    for binding in DesktopBinding.allCases {
-      let entry = shortcuts.addItem(
-        withTitle: binding.title, action: #selector(toggleDesktopBinding(_:)), keyEquivalent: "")
-      entry.target = self
-      entry.representedObject = binding.rawValue
-      entry.state = UserDefaults.standard.bool(forKey: binding.rawValue) ? .on : .off
+
+    menu.addItem(.separator())
+    menu.addItem(.sectionHeader(title: "Send Swipes to Remote Mac"))
+    let current = SwipeMode.selected(in: defaults)
+    for mode in SwipeMode.allCases {
+      let item = menu.command(mode.rawValue, self, #selector(selectSwipeMode(_:)))
+      item.representedObject = mode
+      item.state = mode == current ? .on : .off
+    }
+    menu.addItem(.separator())
+    if current != .never {
+      if !AXIsProcessTrusted() {
+        menu.command(accessibilityTitle, self, #selector(enableSystemShortcuts))
+      } else if !viewer.desktopSwipes.running {
+        menu.command("Focus Remote Desktop", self, #selector(showApp))
+      }
+    }
+    let shortcuts = menu.submenu("Shared Mac Shortcuts")
+    for (title, binding): (String, DesktopBinding) in [
+      ("F12 for Mission Control", .f12), ("⌃⌥← and ⌃⌥→ for Desktops", .option),
+    ] {
+      let item = shortcuts.command(title, self, #selector(toggleDesktopBinding(_:)))
+      item.representedObject = binding
+      item.state = defaults.bool(forKey: binding.rawValue) ? .on : .off
     }
   }
 
   @objc func toggleDesktopBinding(_ sender: NSMenuItem) {
-    guard viewer?.controlsMac == true, let key = sender.representedObject as? String,
-      let binding = DesktopBinding(rawValue: key) else { return }
+    guard viewer?.controlsMac == true, let binding = sender.representedObject as? DesktopBinding
+    else { return }
     let defaults = UserDefaults.standard
     defaults.set(!defaults.bool(forKey: binding.rawValue), forKey: binding.rawValue)
   }
 
-  @objc func toggleSwipeCommand() {
-    let defaults = UserDefaults.standard
-    guard viewer?.controlsMac == true, defaults.bool(forKey: DesktopSwipe.preference) else { return }
-    defaults.set(!defaults.bool(forKey: DesktopSwipe.requireCommand), forKey: DesktopSwipe.requireCommand)
-  }
-
-  @objc func toggleDesktopSwipes() {
-    guard let viewer, viewer.controlsMac else { return }
-    let enabled = !UserDefaults.standard.bool(forKey: DesktopSwipe.preference)
-    UserDefaults.standard.set(enabled, forKey: DesktopSwipe.preference)
-    if enabled {
-      showApp()
-      if !AXIsProcessTrusted() {
-        enableSystemShortcuts()
-        return
-      }
-    }
+  @objc func selectSwipeMode(_ sender: NSMenuItem) {
+    guard let viewer, viewer.controlsMac, let mode = sender.representedObject as? SwipeMode
+    else { return }
+    mode.save(in: .standard)
+    if mode != .never && !AXIsProcessTrusted() { enableSystemShortcuts() }
     viewer.updateShortcuts()
   }
 
   @objc func remoteDesktopAction(_ sender: NSMenuItem) {
-    guard let action = RemoteDesktopAction(rawValue: sender.tag), let viewer, viewer.controlsMac
+    guard let action = RemoteDesktopAction(rawValue: sender.tag), let viewer, viewer.canSendDesktopAction
     else { return }
     showApp()
     viewer.sendDesktopAction(action)
