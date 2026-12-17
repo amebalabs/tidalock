@@ -133,7 +133,9 @@ final class Surface: NSView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   func send(_ m: Input) {
     guard canControl else { return }
-    events.submit(m)
+    var message = m
+    if passthrough { message.physicalKeys = true }
+    events.submit(message)
   }
   var hasKeyboardFocus: Bool {
     let app = Controller.shared

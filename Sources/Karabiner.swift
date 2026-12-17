@@ -38,7 +38,7 @@ final class Karabiner {
 
   static let folder = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent(".config/karabiner")
-  static let url = folder.appendingPathComponent("assets/complex_modifications/tidalock-keyboard.json")
+  static let url = folder.appendingPathComponent("assets/complex_modifications/tidalock-keyboard-v1.json")
 
   static func installRule() throws {
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -46,6 +46,12 @@ final class Karabiner {
     if (try? Data(contentsOf: url)) != data {
       try data.write(to: url, options: .withoutOverwriting)
     }
+  }
+
+  static var configured: Bool {
+    let config = folder.appendingPathComponent("karabiner.json")
+    guard let data = try? Data(contentsOf: config) else { return false }
+    return enabled(in: data)
   }
 
   // An imported asset alone doesn't mean the rule is active. Don't consume a
@@ -57,7 +63,14 @@ final class Karabiner {
       let profile = profiles.first(where: { $0["selected"] as? Bool == true }),
       let complex = profile["complex_modifications"] as? Object,
       let rules = complex["rules"] as? [Object],
-      let first = rules.first(where: { $0["enabled"] as? Bool != false })
+      let first = rules.first(where: { $0["enabled"] as? Bool != false }),
+      let bindings = first["manipulators"] as? [Object], bindings.count == 2,
+      let caps = bindings[0]["from"] as? Object, caps["key_code"] as? String == "caps_lock",
+      let carrier = bindings[0]["to"] as? [Object], carrier.count == 1,
+      carrier[0]["key_code"] as? String == "f20",
+      let any = bindings[1]["from"] as? Object, any["any"] as? String == "key_code",
+      let pass = bindings[1]["to"] as? [Object], pass.count == 1,
+      pass[0]["from_event"] as? Bool == true
     else { return false }
     return first["description"] as? String == "Tidalock: keyboard passthrough to Omarchy"
   }
@@ -65,19 +78,28 @@ final class Karabiner {
   // Serialize CLI writes across viewer replacements. Completion from an old
   // focus interval must never reactivate the bridge in a new one.
   private static let updates = DispatchQueue(label: "tidalock.karabiner")
+  private static let pending = DispatchGroup()
+
+  // A closing viewer may already have queued its reset. Drain the same
+  // serial queue on quit, with a bound in case the external helper stalls.
+  static func finishUpdates() {
+    if pending.wait(timeout: .now() + 1) == .timedOut {
+      Logger().error("Timed out resetting Karabiner passthrough")
+    }
+  }
+
   private var generation = 0
   private(set) var active = false
 
-  private var requested = false
   func capture(_ enabled: Bool) {
     generation += 1
     let token = generation
     active = false
-    guard Self.available, requested || FileManager.default.fileExists(atPath: Self.url.path) else { return }
-    requested = enabled
-    Self.updates.async {
-      let config = Self.folder.appendingPathComponent("karabiner.json")
-      let activate = enabled && (try? Data(contentsOf: config)).map(Self.enabled(in:)) == true
+    // Karabiner copies rules into its profile. Removing the import file
+    // does not remove an enabled rule or clear the last variable value.
+    guard Self.available else { return }
+    Self.updates.async(group: Self.pending) {
+      let activate = enabled && Self.configured
       let process = Process()
       process.executableURL = URL(fileURLWithPath: Self.cli)
       process.arguments = ["--set-variables", "{\"tidalock_omarchy\":\(activate ? 1 : 0)}"]

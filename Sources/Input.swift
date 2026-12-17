@@ -24,6 +24,9 @@ struct Input: Codable {
   var dx = 0.0, dy = 0.0
   var phase: Int64 = 0, momentum: Int64 = 0
   var repeated = false
+  // Older viewers send device-specific flag bits even in normal mode.
+  // Only opt-in control events should use those bits for left/right keys.
+  var physicalKeys: Bool? = nil
   enum KeyboardRoute: Equatable {
     case mac, omarchy, passthrough(karabiner: Bool)
   }
@@ -171,7 +174,9 @@ final class InputQueue {
       return
     }
     lock.withLock {
-      if let tail, tail.input.flags == input.flags, tail.input.button == input.button {
+      if let tail, tail.input.flags == input.flags, tail.input.button == input.button,
+        tail.input.physicalKeys == input.physicalKeys
+      {
         var combined = input
         combined.dx += tail.input.dx
         combined.dy += tail.input.dy

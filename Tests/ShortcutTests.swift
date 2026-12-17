@@ -101,6 +101,11 @@ func testPassthrough() throws {
   }
   precondition(active([rule]) && !active([rule], selected: false))
   precondition(!active([["description": "Hyper"], rule]))
+  var stale = rule
+  var changed = bindings
+  changed[0]["to"] = [["key_code": "f18"]]
+  stale["manipulators"] = changed
+  precondition(!active([stale]))
   var disabled = rule
   disabled["enabled"] = false
   precondition(!active([disabled]) && active([disabled, rule]))

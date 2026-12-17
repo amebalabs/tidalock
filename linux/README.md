@@ -35,7 +35,7 @@ With current builds on both ends, use either reverse mode from a paired Mac whil
 
 The target is 24–120 Hz, capped by `--hz`. Actual frame rate depends on capture, encoding and link speed. Mac modes over 8192 pixels per axis or 33,554,432 pixels total are scaled down proportionally. An existing physical monitor keeps its own mode and must fit those limits. With a v0.1.0 peer, reverse requires a 5120 × 2880 output and targets 60 Hz.
 
-Reverse requires one Wayland output with wlr-screencopy v3 and 32-bit BGRA or BGRX. Control requires the Wayland virtual pointer protocol and user access to /dev/uinput. Command sends Meta and Option sends Alt before Linux remapping. See [keyboard passthrough](../README.md#use-omarchy-keyboard-shortcuts-from-the-mac) to use Omarchy’s shortcuts with Karabiner-Elements. Only start reverse control with a trusted paired Mac. Close the Mac viewer or press Ctrl+C in the Linux terminal to stop sharing. No extra inbound firewall rule is needed.
+Reverse requires one Wayland output with wlr-screencopy v3 and 32-bit BGRA or BGRX. Control requires the Wayland virtual pointer protocol and user access to /dev/uinput. Command sends Meta and Option sends Alt before Linux remapping. Passthrough preserves left and right modifiers, so Right Option can act as AltGr. With passthrough off, both sides use the left modifier. See [keyboard passthrough](../README.md#use-omarchy-keyboard-shortcuts-from-the-mac) to use Omarchy’s shortcuts with Karabiner-Elements. Only start reverse control with a trusted paired Mac. Close the Mac viewer or press Ctrl+C in the Linux terminal to stop sharing. No extra inbound firewall rule is needed.
 
 ## Connect
 

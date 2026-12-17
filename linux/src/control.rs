@@ -49,10 +49,10 @@ fn keycode(mac: u64) -> Option<u16> {
     };
     (code != 0).then_some(code)
 }
-// AppKit sends NX_DEVICE* bits alongside the aggregate modifier flags on
-// keyboard and pointer events. Fall back to the left key for aggregate-only
-// snapshots from older clients or synthetic events.
-fn modifiers(flags: u64) -> [(u16, bool); 8] {
+
+// Only passthrough opts into NX_DEVICE* bits. Pointer events may only carry
+// the aggregate flag, so preserve the last known side(s) until release.
+fn modifiers(flags: u64, physical: bool, held: &BTreeSet<u16>) -> [(u16, bool); 8] {
     let mut keys = [(0, false); 8];
     for (i, (left, right, lmask, rmask)) in [
         (42, 54, 0x02u64, 0x04u64), // Shift
@@ -64,9 +64,16 @@ fn modifiers(flags: u64) -> [(u16, bool); 8] {
     .enumerate()
     {
         let down = flags & (1 << (17 + i)) != 0;
-        let right_down = down && flags & rmask != 0;
-        keys[2 * i] = (left, down && (!right_down || flags & lmask != 0));
-        keys[2 * i + 1] = (right, right_down);
+        let (l, r) = if !down || !physical {
+            (down, false)
+        } else if flags & (lmask | rmask) != 0 {
+            (flags & lmask != 0, flags & rmask != 0)
+        } else {
+            let was_right = held.contains(&right);
+            (!was_right || held.contains(&left), was_right)
+        };
+        keys[2 * i] = (left, l);
+        keys[2 * i + 1] = (right, r);
     }
     keys
 }
@@ -138,7 +145,7 @@ impl Control {
             return self.release();
         }
         let flags = m["flags"].as_u64().context("missing flags")?;
-        for (key, down) in modifiers(flags) {
+        for (key, down) in modifiers(flags, m["physicalKeys"] == true, &self.keys) {
             self.key(key, down)?;
         }
         let time = self.start.elapsed().as_millis() as u32;
@@ -215,17 +222,21 @@ mod tests {
     }
     #[test]
     fn modifier_snapshots() {
-        let held = |flags| {
-            modifiers(flags)
+        let held = |flags, physical, previous: &[u16]| {
+            modifiers(flags, physical, &previous.iter().copied().collect())
                 .into_iter()
                 .filter_map(|(key, down)| down.then_some(key))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(held(0x1e0000), [42, 29, 56, 125]);
-        assert_eq!(held(0x1e0000 | 0x2054), [54, 97, 100, 126]);
-        assert_eq!(held(0x20006), [42, 54]);
-        assert_eq!(held(0x20004), [54]);
-        assert!(held(0x2004).is_empty());
+        assert_eq!(held(0x1e2054, false, &[]), [42, 29, 56, 125]);
+        assert_eq!(held(0x1e2054, true, &[]), [54, 97, 100, 126]);
+        assert_eq!(held(0x20006, true, &[]), [42, 54]);
+        assert_eq!(held(0x20004, true, &[42, 54]), [54]);
+        assert_eq!(held(0x80000, true, &[100]), [100]);
+        assert_eq!(held(0x80000, true, &[56, 100]), [56, 100]);
+        assert_eq!(held(0x80000, true, &[]), [56]);
+        assert_eq!(held(0x80000, false, &[100]), [56]);
+        assert!(held(0x2004, true, &[54, 97]).is_empty());
     }
     #[test]
     #[ignore = "emits Caps Lock and Shift on the active Hyprland session"]
@@ -233,15 +244,15 @@ mod tests {
         let mut control = Control::new().unwrap();
         // Allow the compositor and keyd to attach to the new uinput device.
         std::thread::sleep(std::time::Duration::from_millis(400));
-        let down = br#"{"kind":"keyDown","key":57,"flags":0}"#;
+        let down = br#"{"kind":"keyDown","key":57,"flags":0,"physicalKeys":true}"#;
         control.apply(down).unwrap();
         control.apply(down).unwrap();
         control
-            .apply(br#"{"kind":"flags","key":60,"flags":131076}"#)
+            .apply(br#"{"kind":"flags","key":60,"flags":131076,"physicalKeys":true}"#)
             .unwrap();
         assert_eq!(control.keys, BTreeSet::from([54, 58]));
         control
-            .apply(br#"{"kind":"keyUp","key":57,"flags":131076}"#)
+            .apply(br#"{"kind":"keyUp","key":57,"flags":131076,"physicalKeys":true}"#)
             .unwrap();
         assert_eq!(control.keys, BTreeSet::from([54]));
         control.apply(down).unwrap();

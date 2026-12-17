@@ -759,6 +759,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     active?.wire.stop()
     host?.stop()
     viewer?.stop()
+    Karabiner.finishUpdates()
     discardReconnectState()
   }
 }

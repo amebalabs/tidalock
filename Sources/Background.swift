@@ -66,7 +66,7 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
     if let viewer, viewer.supportsPassthrough {
       let enabled = UserDefaults.standard.omarchyPassthrough
       add("Keyboard Passthrough to Omarchy", #selector(togglePassthrough)).state = enabled ? .on : .off
-      if enabled && Karabiner.available && !viewer.surface.karabiner.active {
+      if enabled && Karabiner.available && !Karabiner.configured {
         add("Set Up Karabiner…", #selector(setupKarabiner))
       }
       if enabled && !AXIsProcessTrusted() {
