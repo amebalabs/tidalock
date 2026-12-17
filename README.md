@@ -63,6 +63,18 @@ Install Tidalock on both Macs. Choose **Main Mac** on the viewing computer and *
 
 The Main Mac displays a virtual 5K desktop from the Secondary Mac. Paired Macs reconnect automatically. Use **Pause** to suspend sharing.
 
+### Adjust the virtual desktop
+
+On the **Secondary Mac**, choose **Tidalock → Virtual Display Scaling…** in the app or its menu bar icon. You can also choose **Display Scaling…** in the sharing window. Pick a size before connecting or while sharing. Tidalock remembers the selection on that Mac.
+
+<img src="docs/virtual-scaling.png" width="486" alt="Five display sizes from Larger Text to More Space, with Default selected">
+
+The five sizes are 2048 × 1152, **2560 × 1440 (Default)**, 2880 × 1620, 3200 × 1800 and 3840 × 2160. Hover over a size to see its dimensions.
+
+The virtual Mac desktop changes its Retina workspace. The viewer continues to receive 5120 × 2880 frames. Default gives a direct pixel match. Other sizes require resampling and may use more resources. This setting only affects Tidalock’s virtual display. It leaves built-in display sharing and viewing Omarchy unchanged.
+
+If the screen sleeps, wake the sharing Mac to resume. You may need to open the lid or unlock the Mac locally. Tidalock waits for macOS to finish reconfiguring displays before restarting capture. If a scaled mode cannot start, it tries Default.
+
 ## Build on macOS
 
 With Xcode Command Line Tools installed, run these commands from the repository root.

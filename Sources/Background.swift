@@ -24,6 +24,7 @@ extension Controller: NSMenuDelegate {
     if viewer == nil || role != .secondary {
       add(viewer == nil ? "Open Tidalock" : "Show Remote Desktop", #selector(showApp))
     }
+    if canScale { add("Virtual Display Scaling…", #selector(showScalePanel)) }
     if pairing != nil {
       add(recovery.paused ? "Resume" : "Pause", #selector(togglePause))
       add("Forget Computer…", #selector(forget))

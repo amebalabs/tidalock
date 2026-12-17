@@ -48,6 +48,13 @@ final class Surface: NSView {
     updateViewport()
   }
 
+  // AppKit can bring a window back without changing its size. Re-publish
+  // the viewport so Metal draws the cached frame even on a still desktop.
+  func refreshDisplay() {
+    needsLayout = true
+    layoutSubtreeIfNeeded()
+  }
+
   func updateViewport() {
     guard let window, window.isVisible, !window.isMiniaturized, !imageRect.isEmpty
     else {
@@ -92,8 +99,7 @@ final class Surface: NSView {
                 }
               }
               self.window?.makeFirstResponder(self)
-              self.needsLayout = true
-              self.layoutSubtreeIfNeeded()
+              self.refreshDisplay()
               if !self.resuming && state?.background != true {
                 NSApp.activate(ignoringOtherApps: true)
               }
@@ -236,10 +242,16 @@ final class Viewer: NSObject, NSWindowDelegate {
     changingMode = false
     let app = Controller.shared
     guard app.viewer === self, !app.hiddenViewer, win.isVisible else { return }
+    surface.refreshDisplay()
     app.viewerMode.completed(fullscreen: fullscreen)
   }
   func windowDidMiniaturize(_ note: Notification) { surface.presenter?.resize(nil) }
-  func windowDidDeminiaturize(_ note: Notification) { surface.updateViewport() }
+  func windowDidDeminiaturize(_ note: Notification) { surface.refreshDisplay() }
+  func windowDidChangeScreen(_ note: Notification) { surface.refreshDisplay() }
+  func windowDidChangeBackingProperties(_ note: Notification) { surface.refreshDisplay() }
+  func windowDidChangeOcclusionState(_ note: Notification) {
+    if win.occlusionState.contains(.visible) { surface.refreshDisplay() }
+  }
   func reportActivity(away: Bool) {
     guard let session = surface.session, session.tileRate != nil else { return }
     // Called by the controller timer, including while the desktop is static.

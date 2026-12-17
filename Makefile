@@ -2,7 +2,7 @@ SHELL := /bin/bash
 export MACOSX_DEPLOYMENT_TARGET = 14.0
 APP := build/bundle
 SPARKLE := -F build/sparkle -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks
-CORE := Sources/Pairing.swift Sources/Role.swift Sources/Discovery.swift Sources/Transport.swift Sources/Frames.swift Sources/ScreenTiles.swift Sources/Input.swift Sources/Maintenance.swift
+CORE := Sources/Pairing.swift Sources/Role.swift Sources/Discovery.swift Sources/Transport.swift Sources/Frames.swift Sources/ScreenTiles.swift Sources/Input.swift Sources/Maintenance.swift Sources/VirtualScale.swift Sources/DisplayRecovery.swift
 .PHONY: all test clean
 all: build/app.stamp
 

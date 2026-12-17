@@ -165,6 +165,8 @@ func pixels() throws {
     try pair()
     try pair(true)
     print("PASS discovery validation, roles, mutual authentication, corruption, disconnect")
+    try testDisplayRecovery()
+    testVirtualScale()
     try inputs()
     print("PASS pointer, key, drag, scroll axes, phases, momentum, invalid ranges")
     try streamingTests()

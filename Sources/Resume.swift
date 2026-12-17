@@ -6,7 +6,13 @@ extension Controller {
   static let reconnectGrace: TimeInterval = 120
 
   @objc func screenAsleep() { sleeping = true }
-  @objc func screenAwake() { sleeping = false }
+  @objc func screenAwake() {
+    guard sleeping else { return }
+    sleeping = false
+    displayWake.woke(at: FrameRate.time)
+    host?.restartVirtualCapture()
+    viewer?.surface.refreshDisplay()
+  }
 
   func restoreViewerMode() {
     guard let viewer, !waiting, !sleeping, !hiddenViewer else { return }
@@ -30,7 +36,7 @@ extension Controller {
 
   var safeToRestart: Bool {
     guard !waiting, !blocked, !choosing, !configuring, reconnectWindow == nil,
-      !window.isKeyWindow, NSEvent.pressedMouseButtons == 0
+      !window.isKeyWindow, !scalePanel.isKeyWindow, NSEvent.pressedMouseButtons == 0
     else { return false }
     if let host {
       return host.control.keys.isEmpty && host.control.buttons.isEmpty
@@ -86,7 +92,9 @@ extension Controller {
     if let deadline = reconnectDeadline, now >= deadline {
       releaseWindow()
     }
-    if let deadline = displayDeadline, now >= deadline {
+    if let deadline = displayDeadline, now >= deadline,
+      displayWake.canConfigure(at: FrameRate.time, sleeping: sleeping)
+    {
       releaseDisplay()
       displayDeadline = nil
     }

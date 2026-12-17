@@ -58,6 +58,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   let stack = NSStackView()
   let discovery = Discovery()
   let desktopMenu = DesktopMenu()
+  let scalePanel = ScalePanel()
   var role = UserDefaults.standard.string(forKey: "role").flatMap(Role.init(rawValue:))
   var choosing = false
   var viewOnly = UserDefaults.standard.bool(forKey: "viewOnly") {
@@ -89,6 +90,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var updates: Updates?
   var relaunch = RelaunchState.consume()
   var sleeping = false
+  var displayWake = DisplayWake()
   var reconnectWindow: NSWindow?
   var reconnectDeadline: TimeInterval?
   var displayDeadline: TimeInterval?
@@ -118,6 +120,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if updates != nil { main.addItem(.separator()) }
     main.addItem(
       withTitle: "Change Mac Role…", action: #selector(choose), keyEquivalent: ","
+    ).target = self
+    main.addItem(
+      withTitle: "Virtual Display Scaling…", action: #selector(showScalePanel), keyEquivalent: ""
     ).target = self
     main.addItem(withTitle: "Forget Computer…", action: #selector(forget), keyEquivalent: "")
       .target = self
@@ -232,6 +237,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   @objc func choose() {
     guard idle else { return }
+    scalePanel.close()
     if pairing != nil {
       forget()
       guard pairing == nil else { return }
@@ -422,8 +428,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       if viewer.win.isMiniaturized { viewer.win.deminiaturize(nil) }
       viewer.win.makeKeyAndOrderFront(nil)
       viewer.win.makeFirstResponder(viewer.surface)
-      viewer.surface.needsLayout = true
-      viewer.surface.layoutSubtreeIfNeeded()
+      viewer.surface.refreshDisplay()
       viewerMode.restore()
       restoreViewerMode()
     } else if let reconnectWindow {
@@ -464,6 +469,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     if !idle {
       restoreViewerMode()
+      host?.checkCapture()
       viewer?.reportActivity(away: viewerAway)
       // TCP keepalives detect a lost cable even when the desktop is still.
       // Discovery packets can be delayed while either app is in the background.
@@ -508,6 +514,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     begin(peer, incoming: nil)
   }
   func begin(_ peer: Peer, incoming: Wire?) {
+    scalePanel.close()
     idle = false
     waiting = true
     started = Date()
@@ -608,7 +615,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       control ? "Sharing with control" : "Sharing for viewing",
       session.nativeDisplay ? "Sharing your built-in display." : "Sharing Tidalock 5K.",
       model: request?.info.model)
-    row([button("Pause Sharing", #selector(togglePause))])
+    var buttons = [button("Pause Sharing", #selector(togglePause))]
+    if !session.nativeDisplay {
+      buttons.append(button("Display Scaling…", #selector(showScalePanel)))
+    }
+    row(buttons)
     window.orderOut(nil)
     do { try session.send(Data([control ? 1 : 0])) } catch {
       end("The viewer disconnected.")
@@ -665,6 +676,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       if reconnecting { displayDeadline = ProcessInfo.processInfo.systemUptime + Self.reconnectGrace }
     }
     host = nil
+    scalePanel.close()
     if let viewer, old?.reverseControl == nil, reconnecting, viewer.win.isVisible, !hiddenViewer {
       keepWindow(viewer)
     } else {
