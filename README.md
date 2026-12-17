@@ -47,6 +47,20 @@ The virtual display stays active across disconnects to keep your windows and wor
 
 Sharing requires one active output, wlr-screencopy v3 and, for control, virtual pointer support and access to `/dev/uinput`. See [display limits and testing](linux/README.md#headless-omarchy) for details. Mac capture still supports up to 5120 × 2880 at up to 120 Hz.
 
+### Use Omarchy keyboard shortcuts from the Mac
+
+With current builds on both computers, choose **Control Omarchy** and enable **Keyboard Passthrough to Omarchy** in Tidalock’s Mac menu. The setting persists across reconnects. When the viewer has focus, ⌘W, ⌘Q and ⌃⌘F go to Linux. Grant Accessibility from the same menu to forward supported macOS system shortcuts. macOS can still reserve some shortcuts and media keys.
+
+Click another app to get your Mac shortcuts back. In full screen, move the pointer to the top of the screen to reach the menu and turn passthrough off. Losing focus releases held keys on Linux. View-only and Mac-to-Mac sessions keep their own behavior.
+
+If you use Karabiner-Elements 16 or later, do this once to bypass its Complex Modifications while controlling Omarchy.
+
+1. Choose **Set Up Karabiner…** in the Tidalock menu. This adds a rule to Karabiner’s library and leaves your active profile untouched.
+2. In **Complex Modifications → Add predefined rule**, enable **Tidalock: keyboard passthrough to Omarchy**. Drag it to the top of your active profile.
+3. Return to the viewer. If your Mac maps Caps Lock to Hyper and Omarchy’s `keyd` maps `capslock = leftmeta`, hold Caps Lock and press 1 to switch to workspace 1. Switch to a Mac app to use Hyper again.
+
+Linux receives key positions on the virtual `DSS Mac keyboard`. Your Linux remapper must include that keyboard. The rule reserves F20 to carry Caps Lock presses and releases because macOS normally reports Caps Lock as a toggle. Karabiner [Simple Modifications run earlier](https://karabiner-elements.pqrs.org/docs/json/complex-modifications-manipulator-definition/to/from-event/) and still apply. To bypass one, move it into a Complex Modification below Tidalock’s rule.
+
 ## Pair the computers
 
 Use a trusted cable for the first exchange. Discovery is unauthenticated. Later connections verify pinned keys and encrypt traffic. Each installation remembers one peer. Choose **Forget Computer** before switching to a different peer.

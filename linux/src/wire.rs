@@ -89,7 +89,7 @@ fn discover(
     let udp: UdpSocket = s.into();
     udp.set_read_timeout(Some(Duration::from_millis(900)))?;
     let beacon = serde_json::to_vec(
-        &json!({"role":"main","service":"DSS4","ready":true,"model":"desktopcomputer","name":"Omarchy","adaptive":true,"tiles":advertise_tiles.then_some(1),"key":base64::encode_block(public)}),
+        &json!({"role":"main","service":"DSS4","ready":true,"model":"desktopcomputer","name":"Omarchy","adaptive":true,"physicalKeys":true,"tiles":advertise_tiles.then_some(1),"key":base64::encode_block(public)}),
     )?;
     if let Some(ip) = direct {
         let peer = pin.context("--peer requires an existing pairing")?;

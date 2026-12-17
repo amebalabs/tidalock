@@ -19,6 +19,7 @@ func testInputQueue() throws {
   queue.submit(Input(kind: .move, dx: 5))
   queue.submit(Input(kind: .move, flags: 1, dx: 6))
   queue.submit(Input(kind: .move, button: 1, flags: 1, dx: 7))
+  queue.submit(Input(kind: .move, button: 1, flags: 1, dx: 8, physicalKeys: true))
   queue.submit(Input(kind: .release))
   queue.submit(Input(kind: .move, dx: 65536))
   queue.submit(Input(kind: .move, dx: 1))
@@ -26,15 +27,16 @@ func testInputQueue() throws {
   resume.signal()
   precondition(done.wait(timeout: .now() + 5) == .success)
 
-  precondition(packets.count == 13 && packets[1] == Session.decoded)
+  precondition(packets.count == 14 && packets[1] == Session.decoded)
   packets.remove(at: 1)
   let decoder = JSONDecoder()
   let inputs = try packets.map { try decoder.decode(Input.self, from: $0) }
   precondition(inputs.allSatisfy { $0.valid })
   precondition(inputs.map { $0.kind } == [
-    .move, .move, .down, .drag, .drag, .up, .move, .move, .move, .release, .move, .move,
+    .move, .move, .down, .drag, .drag, .up, .move, .move, .move, .move, .release, .move, .move,
   ])
   precondition(inputs[0].x == 1 && inputs[0].y == 0.25 && inputs[0].dy == -500)
-  precondition(inputs.map { $0.dx } == [1000, 4, 0, 2, 3, 0, 5, 6, 7, 0, 65536, 1])
+  precondition(inputs.map { $0.dx } == [1000, 4, 0, 2, 3, 0, 5, 6, 7, 8, 0, 65536, 1])
+  precondition(inputs[8].physicalKeys == nil && inputs[9].physicalKeys == true)
   print("PASS queued mouse moves preserve distance, ACK order, drag, button and modifier boundaries")
 }

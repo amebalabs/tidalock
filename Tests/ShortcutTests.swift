@@ -4,10 +4,11 @@ func testShortcuts() throws {
   let suite = "Tidalock.Shortcuts.\(UUID().uuidString)"
   let defaults = UserDefaults(suiteName: suite)!
   defer { defaults.removePersistentDomain(forName: suite) }
-  precondition(defaults.forwardSystemShortcuts)
+  precondition(defaults.forwardSystemShortcuts && !defaults.omarchyPassthrough)
+  defaults.omarchyPassthrough = true
   defaults.forwardSystemShortcuts.toggle()
   let reconnected = UserDefaults(suiteName: suite)!
-  precondition(!reconnected.forwardSystemShortcuts)
+  precondition(!reconnected.forwardSystemShortcuts && reconnected.omarchyPassthrough)
   reconnected.forwardSystemShortcuts.toggle()
   precondition(defaults.forwardSystemShortcuts)
 
@@ -25,15 +26,22 @@ func testShortcuts() throws {
         with: type, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
         context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false,
         keyCode: key)!
-      precondition(Input.keyboard(event, focused: false, remoteMac: true) == nil)
-      let shortcut = Input.keyboard(event, focused: true, remoteMac: true)!
+      precondition(Input.keyboard(event, focused: false, route: .mac) == nil)
+      for bridge in [false, true] {
+        let route = Input.KeyboardRoute.passthrough(karabiner: bridge)
+        precondition(Input.keyboard(event, focused: false, route: route) == nil)
+        let forwarded = Input.keyboard(event, focused: true, route: route)!
+        precondition(forwarded.key == key && forwarded.flags == modifiers.rawValue)
+        precondition(forwarded.kind == (type == .keyDown ? .keyDown : .keyUp))
+      }
+      let shortcut = Input.keyboard(event, focused: true, route: .mac)!
       let received = try decoder.decode(Input.self, from: encoder.encode(shortcut))
       let rebuilt = received.event(in: .zero)!
       precondition(rebuilt.type == (type == .keyDown ? .keyDown : .keyUp))
       precondition(rebuilt.getIntegerValueField(.keyboardEventKeycode) == key)
       precondition(rebuilt.flags.rawValue == modifiers.rawValue)
       if [12, 13, 3].contains(key) {
-        precondition(Input.keyboard(event, focused: true, remoteMac: false) == nil)
+        precondition(Input.keyboard(event, focused: true, route: .omarchy) == nil)
       }
     }
   }
@@ -41,7 +49,7 @@ func testShortcuts() throws {
     let event = NSEvent.keyEvent(
       with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
       context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55)!
-    let message = Input.keyboard(event, focused: true, remoteMac: true)!
+    let message = Input.keyboard(event, focused: true, route: .mac)!
     precondition(message.kind == .flags && message.key == 55 && message.flags == flags.rawValue)
     precondition(message.event(in: .zero)?.type == .flagsChanged)
   }
@@ -64,4 +72,65 @@ func testShortcuts() throws {
   control.release(.zero)
   precondition(events.count == 8 && events.last?.getIntegerValueField(.keyboardEventKeycode) == 56)
   print("PASS focused shortcut routing, 11 key combinations, Command transitions and key releases")
+}
+
+func testPassthrough() throws {
+  typealias Object = [String: Any]
+  let asset = try JSONSerialization.jsonObject(with: Data(Karabiner.rule.utf8)) as! Object
+  let rule = (asset["rules"] as! [Object])[0]
+  let bindings = rule["manipulators"] as! [Object]
+  precondition(bindings.count == 2)
+  for binding in bindings {
+    let conditions = binding["conditions"] as! [Object]
+    let bundle = (conditions[0]["bundle_identifiers"] as! [String])[0]
+    precondition("com.melonamin.tidalock".range(of: bundle, options: .regularExpression) != nil)
+    precondition("com.melonamin.tidalock.test".range(of: bundle, options: .regularExpression) == nil)
+    precondition(conditions[1]["name"] as? String == "tidalock_omarchy")
+    precondition(conditions[1]["value"] as? Int == 1)
+    let modifiers = (binding["from"] as! Object)["modifiers"] as! Object
+    precondition(modifiers["optional"] as? [String] == ["any"])
+  }
+  precondition((bindings[0]["from"] as! Object)["key_code"] as? String == "caps_lock")
+  precondition((bindings[0]["to"] as! [Object])[0]["key_code"] as? String == "f20")
+  precondition((bindings[1]["from"] as! Object)["any"] as? String == "key_code")
+  precondition((bindings[1]["to"] as! [Object])[0]["from_event"] as? Bool == true)
+  func active(_ rules: [Object], selected: Bool = true) -> Bool {
+    let profile: Object = ["selected": selected, "complex_modifications": ["rules": rules]]
+    let data = try! JSONSerialization.data(withJSONObject: ["profiles": [profile]])
+    return Karabiner.enabled(in: data)
+  }
+  precondition(active([rule]) && !active([rule], selected: false))
+  precondition(!active([["description": "Hyper"], rule]))
+  var stale = rule
+  var changed = bindings
+  changed[0]["to"] = [["key_code": "f18"]]
+  stale["manipulators"] = changed
+  precondition(!active([stale]))
+  var disabled = rule
+  disabled["enabled"] = false
+  precondition(!active([disabled]) && active([disabled, rule]))
+  precondition(!Karabiner.enabled(in: Data(Karabiner.rule.utf8)))
+  for type in [NSEvent.EventType.keyDown, .keyUp] {
+    let f20 = NSEvent.keyEvent(
+      with: type, location: .zero, modifierFlags: [.shift], timestamp: 0, windowNumber: 0,
+      context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 90)!
+    for route: Input.KeyboardRoute in [.mac, .omarchy, .passthrough(karabiner: false)] {
+      precondition(Input.keyboard(f20, focused: true, route: route)?.key == 90)
+    }
+    let caps = Input.keyboard(f20, focused: true, route: .passthrough(karabiner: true))!
+    precondition(caps.key == 57 && caps.kind == (type == .keyDown ? .keyDown : .keyUp))
+    precondition(caps.flags == NSEvent.ModifierFlags.shift.rawValue)
+  }
+  var held = Input.HeldKeys()
+  var down = Input(kind: .keyDown, key: 90)
+  held.track(&down, physical: 90)
+  var repeated = Input(kind: .keyDown, key: 57, repeated: true)
+  held.track(&repeated, physical: 90)
+  var up = Input(kind: .keyUp, key: 57)
+  held.track(&up, physical: 90)
+  precondition(repeated.key == 90 && up.key == 90)
+  var next = Input(kind: .keyDown, key: 57)
+  held.track(&next, physical: 90)
+  precondition(next.key == 57)
+  print("PASS Omarchy keyboard passthrough, scoped Karabiner rule and momentary Caps Lock")
 }

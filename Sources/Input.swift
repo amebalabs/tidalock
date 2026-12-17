@@ -1,6 +1,10 @@
 import AppKit
 
 extension UserDefaults {
+  var omarchyPassthrough: Bool {
+    get { bool(forKey: "omarchyPassthrough") }
+    set { set(newValue, forKey: "omarchyPassthrough") }
+  }
   var forwardSystemShortcuts: Bool {
     get { object(forKey: "forwardSystemShortcuts") as? Bool ?? true }
     set { set(newValue, forKey: "forwardSystemShortcuts") }
@@ -20,9 +24,28 @@ struct Input: Codable {
   var dx = 0.0, dy = 0.0
   var phase: Int64 = 0, momentum: Int64 = 0
   var repeated = false
+  // Older viewers send device-specific flag bits even in normal mode.
+  // Only opt-in control events should use those bits for left/right keys.
+  var physicalKeys: Bool? = nil
+  enum KeyboardRoute: Equatable {
+    case mac, omarchy, passthrough(karabiner: Bool)
+  }
+
+  // Karabiner can finish enabling between a press and its release. Keep
+  // repeats and key-up on the same wire key as the original key-down.
+  struct HeldKeys {
+    private var keys = [UInt16: UInt16]()
+
+    mutating func track(_ input: inout Input, physical: UInt16) {
+      guard input.kind == .keyDown || input.kind == .keyUp else { return }
+      input.key = keys[physical] ?? input.key
+      keys[physical] = input.kind == .keyDown ? input.key : nil
+    }
+  }
+
   // Forward physical key codes and modifiers, never translated text. A
   // command equivalent can arrive without an event window in AppKit.
-  static func keyboard(_ event: NSEvent, focused: Bool, remoteMac: Bool) -> Input? {
+  static func keyboard(_ event: NSEvent, focused: Bool, route: KeyboardRoute) -> Input? {
     guard focused else { return nil }
     let kind: Kind
     switch event.type {
@@ -33,13 +56,16 @@ struct Input: Codable {
     }
     let flags = event.modifierFlags
     // Keep the existing local window shortcuts for reverse Omarchy sessions.
-    if !remoteMac && flags.contains(.command)
+    if route == .omarchy && flags.contains(.command)
       && ([12, 13].contains(event.keyCode) || (event.keyCode == 3 && flags.contains(.control)))
     {
       return nil
     }
+    // AppKit reports Caps Lock as a toggle. The Karabiner rule sends its
+    // physical press and release as F20 so Linux can treat it as a held key.
+    let bridge = route == .passthrough(karabiner: true) && event.keyCode == 90 && kind != .flags
     let input = Input(
-      kind: kind, key: event.keyCode, flags: UInt64(flags.rawValue),
+      kind: kind, key: bridge ? 57 : event.keyCode, flags: UInt64(flags.rawValue),
       repeated: kind == .keyDown && event.isARepeat)
     return input.valid ? input : nil
   }
@@ -148,7 +174,9 @@ final class InputQueue {
       return
     }
     lock.withLock {
-      if let tail, tail.input.flags == input.flags, tail.input.button == input.button {
+      if let tail, tail.input.flags == input.flags, tail.input.button == input.button,
+        tail.input.physicalKeys == input.physicalKeys
+      {
         var combined = input
         combined.dx += tail.input.dx
         combined.dy += tail.input.dy

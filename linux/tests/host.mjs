@@ -21,6 +21,7 @@ udp.on('message',(data,source)=>{
   const hello = JSON.parse(data)
   if(hello.role !== 'main') return
   assert.equal(hello.service,'DSS4')
+  assert.equal(hello.physicalKeys,true)
   assert.equal(hello.tiles,process.env.DSS_LEGACY ? null : 1)
   if(process.env.DSS_HEADLESS)assert.equal(hello.adaptive,true)
   peer = Buffer.from(hello.key,'base64')
@@ -133,6 +134,14 @@ net.createServer(async socket=>{
     }
     assert.equal(offset,packet.length)
     send(Buffer.of(0))
+    // Keep draining until the sender processes the ACK, even on a changing desktop.
+    const ready=process.env.XDG_STATE_HOME+"/ready"
+    const deadline=Date.now()+5000
+    socket.resume()
+    while(!fs.existsSync(ready)){
+      assert(Date.now()<deadline,"Linux did not consume the frame ACK")
+      await new Promise(resolve=>setTimeout(resolve,10))
+    }
     console.log('PASS: decrypted reverse Wayland frame, all 1800 tiles')
     socket.end(()=>process.exit(0))
     return

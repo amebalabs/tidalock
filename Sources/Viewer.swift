@@ -12,6 +12,13 @@ final class Surface: NSView {
     return InputQueue(send: active.send) { report(active, $0.localizedDescription) }
   }()
   var canControl = false
+  let karabiner = Karabiner()
+  var passthrough = false
+  private var keyboardRoute: Input.KeyboardRoute {
+    if session.reverseControl == nil { return .mac }
+    return passthrough ? .passthrough(karabiner: karabiner.active) : .omarchy
+  }
+  var heldKeys = Input.HeldKeys()
   var buttons = Set<Int>()
   var heldCommands = Set<UInt16>()
   var resuming = false
@@ -126,7 +133,9 @@ final class Surface: NSView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   func send(_ m: Input) {
     guard canControl else { return }
-    events.submit(m)
+    var message = m
+    if passthrough { message.physicalKeys = true }
+    events.submit(message)
   }
   var hasKeyboardFocus: Bool {
     let app = Controller.shared
@@ -143,8 +152,9 @@ final class Surface: NSView {
     switch e.type {
     case .keyDown, .keyUp, .flagsChanged:
       guard e.window == window || e.windowNumber <= 0,
-        let key = Input.keyboard(e, focused: hasKeyboardFocus, remoteMac: session.reverseControl == nil)
+        var key = Input.keyboard(e, focused: hasKeyboardFocus, route: keyboardRoute)
       else { return e }
+      if passthrough { heldKeys.track(&key, physical: e.keyCode) }
       if key.kind == .flags && (key.key == 54 || key.key == 55) {
         if !e.modifierFlags.contains(.command) { heldCommands.removeAll() }
         else if !heldCommands.insert(key.key).inserted { heldCommands.remove(key.key) }
@@ -186,7 +196,10 @@ final class Surface: NSView {
       }
     default: return e
     }
-    m.flags = UInt64(e.modifierFlags.rawValue)
+    // A background mouse move must not re-press modifiers after focus loss.
+    if session.reverseControl == nil || hasKeyboardFocus {
+      m.flags = UInt64(e.modifierFlags.rawValue)
+    }
     if m.valid { send(m) }
     return nil
   }
@@ -214,6 +227,7 @@ final class Viewer: NSObject, NSWindowDelegate {
   private var lastMode: Data?
   private var monitor: Any?
   private var stopped = false
+  let supportsPassthrough: Bool
   private var hotKeyMode: UnsafeMutableRawPointer?
   let desktopSwipes = DesktopSwipeTap()
   private(set) var changingMode = false
@@ -221,7 +235,9 @@ final class Viewer: NSObject, NSWindowDelegate {
   private var lastReport: TimeInterval = 0
   let win: NSWindow
   let surface = Surface(frame: NSRect(x: 0, y: 0, width: 960, height: 540))
-  init(_ session: Session, control: Bool, reusing window: NSWindow? = nil, displayMode: Data? = nil) throws {
+  init(_ session: Session, control: Bool, reusing window: NSWindow? = nil, displayMode: Data? = nil,
+       physicalKeys: Bool = false) throws {
+    supportsPassthrough = control && session.reverseControl == true && physicalKeys
     win =
       window
       ?? NSWindow(
@@ -265,13 +281,20 @@ final class Viewer: NSObject, NSWindowDelegate {
   }
 
   func updateShortcuts(suspend: Bool = false) {
-    let allowed = !suspend && controlsMac && surface.hasKeyboardFocus && AXIsProcessTrusted()
-    if allowed && UserDefaults.standard.bool(forKey: DesktopSwipe.preference) {
+    let focused = !suspend && !stopped && surface.hasKeyboardFocus
+    let passthrough = focused && supportsPassthrough && UserDefaults.standard.omarchyPassthrough
+    if surface.passthrough != passthrough {
+      if !suspend { releaseInput() }
+      surface.passthrough = passthrough
+      surface.karabiner.capture(passthrough)
+    }
+    let allowed = focused && (controlsMac || passthrough) && AXIsProcessTrusted()
+    if allowed && controlsMac && UserDefaults.standard.bool(forKey: DesktopSwipe.preference) {
       desktopSwipes.start(self)
     } else {
       desktopSwipes.stop()
     }
-    if allowed && UserDefaults.standard.forwardSystemShortcuts {
+    if allowed && (passthrough || UserDefaults.standard.forwardSystemShortcuts) {
       if hotKeyMode == nil {
         hotKeyMode = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
       }
@@ -283,6 +306,11 @@ final class Viewer: NSObject, NSWindowDelegate {
 
   func resignControl() {
     updateShortcuts(suspend: true)
+    releaseInput()
+  }
+
+  private func releaseInput() {
+    surface.heldKeys = Input.HeldKeys()
     surface.buttons.removeAll()
     surface.heldCommands.removeAll()
     surface.send(Input(kind: .release))

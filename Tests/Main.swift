@@ -172,6 +172,7 @@ func pixels() throws {
     print("PASS pointer, key, drag, scroll axes, phases, momentum, invalid ranges")
     try testInputQueue()
     try testShortcuts()
+    try testPassthrough()
     try testDesktopSwipes()
     try testPresentation()
     try streamingTests()
