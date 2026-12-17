@@ -28,5 +28,9 @@ func testMainDisplay() {
   precondition(apply(false, 2) && requests == [2, 2, 1, 1])
   precondition(apply(true, 1) && apply(false, 3) && requests.last == 2)
   precondition(apply(true, 3) && apply(false, 2) && requests.last == 3)
+  // A rejected hotplug transaction must leave the previous display
+  // available for restoration after a subsequent successful attempt.
+  precondition(!apply(true, 1, succeeds: false))
+  precondition(apply(true, 1) && apply(false, 2) && requests.last == 1)
   print("PASS main display selection, layout offsets, restoration, failure and manual override")
 }

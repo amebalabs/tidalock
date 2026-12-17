@@ -157,7 +157,7 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     let app = Controller.shared
     var transition = ScaleTransition(scale)
-    var configured: CGDirectDisplayID?
+    var arrangementAttempts = 0
     recovery.starting(at: FrameRate.time)
     var nextCreation = display == 0 ? 0 : FrameRate.time + 3
     while !Task.isCancelled && app.host === self {
@@ -172,16 +172,8 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
       if now >= nextCreation && (display == 0 || CGDisplayIsOnline(display) == 0) {
         display = makeDisplay(UInt32(session.tileRate ?? 60))
         transition = ScaleTransition(scale)
+        arrangementAttempts = 0
         nextCreation = now + (display == 0 ? 1 : 3)
-      }
-      if display != 0, CGDisplayIsActive(display) != 0, configured != display {
-        configured = display
-        // Finish changing the desktop origin before applying the Retina
-        // mode and asking ScreenCaptureKit for its display description.
-        let enabled = UserDefaults.standard.bool(forKey: MainDisplay.key)
-        mainDisplayFailed = !mainDisplay.update(
-          enabled: enabled, virtual: display, current: CGMainDisplayID(), activate: MainDisplay.activate)
-        if mainDisplayFailed { Logger().notice("Could not change the main display") }
       }
       if display != 0, CGDisplayIsActive(display) != 0,
         transition.ready(current: VirtualScale.current(display), request: { scale.apply(to: display) })
@@ -193,6 +185,21 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
           screen.width == scale.width, screen.height == scale.height,
           VirtualScale.current(display) == scale
         {
+          // WindowServer can report an active display before it accepts
+          // origin changes. Wait for the selected mode, then retry briefly.
+          let enabled = UserDefaults.standard.bool(forKey: MainDisplay.key)
+          mainDisplayFailed = !mainDisplay.update(
+            enabled: enabled, virtual: display, current: CGMainDisplayID(),
+            activate: MainDisplay.activate)
+          if mainDisplayFailed {
+            arrangementAttempts += 1
+            if arrangementAttempts < 4 {
+              try await Task.sleep(nanoseconds: 200_000_000)
+              continue
+            }
+            // A mirrored or unavailable layout must not prevent streaming.
+            Logger().notice("Could not change the main display")
+          }
           return screen
         }
       }
