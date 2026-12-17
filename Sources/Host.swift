@@ -17,6 +17,8 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
   private var captureTask: Task<Void, Never>?
   private var recovery = DisplayRecovery()
   private var scale = VirtualScale.preference()
+  private var mainDisplay = MainDisplay()
+  private(set) var mainDisplayFailed = false
   private var fellBack = false
   private var pixelWidth = width
   private var pixelHeight = height
@@ -155,6 +157,7 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     let app = Controller.shared
     var transition = ScaleTransition(scale)
+    var configured: CGDirectDisplayID?
     recovery.starting(at: FrameRate.time)
     var nextCreation = display == 0 ? 0 : FrameRate.time + 3
     while !Task.isCancelled && app.host === self {
@@ -170,6 +173,15 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
         display = makeDisplay(UInt32(session.tileRate ?? 60))
         transition = ScaleTransition(scale)
         nextCreation = now + (display == 0 ? 1 : 3)
+      }
+      if display != 0, CGDisplayIsActive(display) != 0, configured != display {
+        configured = display
+        // Finish changing the desktop origin before applying the Retina
+        // mode and asking ScreenCaptureKit for its display description.
+        let enabled = UserDefaults.standard.bool(forKey: MainDisplay.key)
+        mainDisplayFailed = !mainDisplay.update(
+          enabled: enabled, virtual: display, current: CGMainDisplayID(), activate: MainDisplay.activate)
+        if mainDisplayFailed { Logger().notice("Could not change the main display") }
       }
       if display != 0, CGDisplayIsActive(display) != 0,
         transition.ready(current: VirtualScale.current(display), request: { scale.apply(to: display) })
@@ -400,6 +412,12 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     mailbox.stop()
     session.wire.stop()
     stopCapture()
+    // The virtual screen may stay alive for two minutes after disconnect.
+    // Return the menu bar immediately while that screen is unreachable.
+    if !session.nativeDisplay, display != 0 {
+      _ = mainDisplay.update(
+        enabled: false, virtual: display, current: CGMainDisplayID(), activate: MainDisplay.activate)
+    }
     if !keepDisplay { releaseDisplay() }
   }
 }

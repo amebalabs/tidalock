@@ -119,10 +119,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     updates?.addItems(to: main)
     if updates != nil { main.addItem(.separator()) }
     main.addItem(
-      withTitle: "Change Mac Role…", action: #selector(choose), keyEquivalent: ","
+      withTitle: "Change Mac Role…", action: #selector(choose), keyEquivalent: ""
     ).target = self
     main.addItem(
-      withTitle: "Virtual Display Scaling…", action: #selector(showScalePanel), keyEquivalent: ""
+      withTitle: "Virtual Display Settings…", action: #selector(showScalePanel), keyEquivalent: ","
     ).target = self
     main.addItem(withTitle: "Forget Computer…", action: #selector(forget), keyEquivalent: "")
       .target = self
@@ -638,7 +638,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       model: request?.info.model)
     var buttons = [button("Pause Sharing", #selector(togglePause))]
     if !session.nativeDisplay {
-      buttons.append(button("Display Scaling…", #selector(showScalePanel)))
+      buttons.append(button("Display Settings…", #selector(showScalePanel)))
     }
     row(buttons)
     window.orderOut(nil)

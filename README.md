@@ -65,9 +65,11 @@ The Main Mac displays a virtual 5K desktop from the Secondary Mac. Paired Macs r
 
 ### Adjust the virtual desktop
 
-On the **Secondary Mac**, choose **Tidalock → Virtual Display Scaling…** in the app or its menu bar icon. You can also choose **Display Scaling…** in the sharing window. Pick a size before connecting or while sharing. Tidalock remembers the selection on that Mac.
+On the **Secondary Mac**, choose **Tidalock → Virtual Display Settings…** in the app or its menu bar icon. You can also choose **Display Settings…** in the sharing window. Pick a size before connecting or while sharing. Tidalock remembers the selection on that Mac.
 
-<img src="docs/virtual-scaling.png" width="486" alt="Five display sizes from Larger Text to More Space, with Default selected">
+<img src="docs/virtual-scaling.png" width="526" alt="Five display sizes and the Use Tidalock as main display checkbox">
+
+Turn on **Use Tidalock as main display** to make the shared desktop the Secondary Mac’s primary display while connected. The Mac roles stay the same. Turning it off or ending sharing restores the previous main display if it’s still available. This option is off by default. It leaves mirrored arrangements alone.
 
 The five sizes are 2048 × 1152, **2560 × 1440 (Default)**, 2880 × 1620, 3200 × 1800 and 3840 × 2160. Hover over a size to see its dimensions.
 
