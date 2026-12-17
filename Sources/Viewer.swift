@@ -1,14 +1,19 @@
 import AppKit
+import Carbon.HIToolbox
 import Metal
 import OSLog
 import QuartzCore
 
 final class Surface: NSView {
   var presenter: Presenter?
-  let events = DispatchQueue(label: "input", qos: .userInteractive)
   var session: Session!
+  private(set) lazy var events: InputQueue = {
+    let active = session!
+    return InputQueue(send: active.send) { report(active, $0.localizedDescription) }
+  }()
   var canControl = false
   var buttons = Set<Int>()
+  var heldCommands = Set<UInt16>()
   var resuming = false
   var imageRect = CGRect.zero
   var extent = DesktopExtent.fiveK
@@ -16,6 +21,12 @@ final class Surface: NSView {
   var lastSize = CGSize.zero
   override var acceptsFirstResponder: Bool { true }
   override var isOpaque: Bool { true }
+
+  override func resignFirstResponder() -> Bool {
+    guard super.resignFirstResponder() else { return false }
+    (window?.delegate as? Viewer)?.resignControl()
+    return true
+  }
 
   func setup() throws {
     let presenter = try Presenter { number, _ in
@@ -48,6 +59,13 @@ final class Surface: NSView {
     updateViewport()
   }
 
+  // AppKit can bring a window back without changing its size. Re-publish
+  // the viewport so Metal draws the cached frame even on a still desktop.
+  func refreshDisplay() {
+    needsLayout = true
+    layoutSubtreeIfNeeded()
+  }
+
   func updateViewport() {
     guard let window, window.isVisible, !window.isMiniaturized, !imageRect.isEmpty
     else {
@@ -72,8 +90,7 @@ final class Surface: NSView {
             guard let self, Controller.shared.active === session else { return }
             self.extent = extent
             self.window?.contentAspectRatio = NSSize(width: CGFloat(extent.w), height: CGFloat(extent.h))
-            self.needsLayout = true
-            self.layoutSubtreeIfNeeded()
+            self.refreshDisplay()
           }
         }) {
           DispatchQueue.main.async { [weak self] in
@@ -92,8 +109,8 @@ final class Surface: NSView {
                 }
               }
               self.window?.makeFirstResponder(self)
-              self.needsLayout = true
-              self.layoutSubtreeIfNeeded()
+              Controller.shared.viewer?.updateShortcuts()
+              self.refreshDisplay()
               if !self.resuming && state?.background != true {
                 NSApp.activate(ignoringOtherApps: true)
               }
@@ -109,30 +126,35 @@ final class Surface: NSView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   func send(_ m: Input) {
     guard canControl else { return }
-    let active = session!
-    events.async {
-      do { try active.send(JSONEncoder().encode(m)) } catch {
-        report(active, error.localizedDescription)
-      }
-    }
+    events.submit(m)
   }
+  var hasKeyboardFocus: Bool {
+    let app = Controller.shared
+    guard canControl, !app.waiting, !app.sleeping, !app.sessionInactive,
+      let window, NSApp.isActive, window.isKeyWindow, window.isVisible,
+      window.firstResponder === self, window.attachedSheet == nil, NSApp.modalWindow == nil
+    else { return false }
+    return true
+  }
+
   func input(_ e: NSEvent) -> NSEvent? {
-    guard canControl, e.window == window else { return e }
+    guard canControl, let window else { return e }
     var m = Input(kind: .move)
     switch e.type {
     case .keyDown, .keyUp, .flagsChanged:
-      guard window?.isKeyWindow == true else { return e }
-      if e.modifierFlags.contains(.command)
-        && ([12, 13].contains(e.keyCode) || (e.keyCode == 3 && e.modifierFlags.contains(.control)))
-      {
-        return e
+      guard e.window == window || e.windowNumber <= 0,
+        let key = Input.keyboard(e, focused: hasKeyboardFocus, remoteMac: session.reverseControl == nil)
+      else { return e }
+      if key.kind == .flags && (key.key == 54 || key.key == 55) {
+        if !e.modifierFlags.contains(.command) { heldCommands.removeAll() }
+        else if !heldCommands.insert(key.key).inserted { heldCommands.remove(key.key) }
       }
-      m.kind = e.type == .flagsChanged ? .flags : (e.type == .keyDown ? .keyDown : .keyUp)
-      m.key = e.keyCode
-      if e.type == .keyDown { m.repeated = e.isARepeat }
+      send(key)
+      return nil
     case .mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown,
       .rightMouseUp, .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged,
       .scrollWheel:
+      guard e.window == window else { return e }
       let p = convert(e.locationInWindow, from: nil)
       guard imageRect.width > 0, imageRect.height > 0 else { return e }
       let scrolling = e.type == .scrollWheel
@@ -148,7 +170,9 @@ final class Surface: NSView {
         m.dy = e.deltaY
         switch e.type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
-          window?.makeKeyAndOrderFront(nil)
+          window.makeKeyAndOrderFront(nil)
+          window.makeFirstResponder(self)
+          (window.delegate as? Viewer)?.updateShortcuts()
           buttons.insert(button)
           m.kind = .down
           m.clicks = min(32, e.clickCount)
@@ -188,7 +212,10 @@ final class Viewer: NSObject, NSWindowDelegate {
       UInt8(h & 255), UInt8(scale), UInt8(rate > 0 ? min(120, max(24, rate)) : 60)])
   }
   private var lastMode: Data?
-  var monitor: Any?
+  private var monitor: Any?
+  private var stopped = false
+  private var hotKeyMode: UnsafeMutableRawPointer?
+  let desktopSwipes = DesktopSwipeTap()
   private(set) var changingMode = false
   private var reportedAway: Bool?
   private var lastReport: TimeInterval = 0
@@ -222,10 +249,50 @@ final class Viewer: NSObject, NSWindowDelegate {
     }
     surface.start()
   }
-  func windowDidResignKey(_ note: Notification) {
+  // Use the foreground application's symbolic hotkey mode. There is no
+  // system-wide keyboard listener. Ordinary app shortcuts need no extra grant.
+  var controlsMac: Bool {
+    !stopped && surface.canControl && surface.session?.reverseControl == nil
+  }
+
+  private var lastShortcutCheck: TimeInterval = 0
+  func checkShortcutAccess() {
+    // An Accessibility grant can arrive after the viewer regained focus.
+    let now = ProcessInfo.processInfo.systemUptime
+    guard now - lastShortcutCheck >= 2 else { return }
+    lastShortcutCheck = now
+    updateShortcuts()
+  }
+
+  func updateShortcuts(suspend: Bool = false) {
+    let allowed = !suspend && controlsMac && surface.hasKeyboardFocus && AXIsProcessTrusted()
+    if allowed && UserDefaults.standard.bool(forKey: DesktopSwipe.preference) {
+      desktopSwipes.start(self)
+    } else {
+      desktopSwipes.stop()
+    }
+    if allowed && UserDefaults.standard.forwardSystemShortcuts {
+      if hotKeyMode == nil {
+        hotKeyMode = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
+      }
+    } else if let hotKeyMode {
+      PopSymbolicHotKeyMode(hotKeyMode)
+      self.hotKeyMode = nil
+    }
+  }
+
+  func resignControl() {
+    updateShortcuts(suspend: true)
     surface.buttons.removeAll()
+    surface.heldCommands.removeAll()
     surface.send(Input(kind: .release))
   }
+
+  func windowDidBecomeKey(_ note: Notification) {
+    if win.attachedSheet == nil { win.makeFirstResponder(surface) }
+    updateShortcuts()
+  }
+  func windowDidResignKey(_ note: Notification) { resignControl() }
   func windowWillEnterFullScreen(_ note: Notification) { changingMode = true }
   func windowWillExitFullScreen(_ note: Notification) { changingMode = true }
   func windowDidFailToEnterFullScreen(_ window: NSWindow) { changingMode = false }
@@ -236,31 +303,42 @@ final class Viewer: NSObject, NSWindowDelegate {
     changingMode = false
     let app = Controller.shared
     guard app.viewer === self, !app.hiddenViewer, win.isVisible else { return }
+    surface.refreshDisplay()
     app.viewerMode.completed(fullscreen: fullscreen)
   }
   func windowDidMiniaturize(_ note: Notification) { surface.presenter?.resize(nil) }
-  func windowDidDeminiaturize(_ note: Notification) { surface.updateViewport() }
+  func windowDidDeminiaturize(_ note: Notification) { surface.refreshDisplay() }
+  func windowDidChangeScreen(_ note: Notification) { surface.refreshDisplay() }
+  func windowDidChangeBackingProperties(_ note: Notification) { surface.refreshDisplay() }
+  func windowDidChangeOcclusionState(_ note: Notification) {
+    if win.occlusionState.contains(.visible) {
+      surface.refreshDisplay()
+    } else {
+      surface.presenter?.resize(nil)
+    }
+  }
   func reportActivity(away: Bool) {
     guard let session = surface.session, session.tileRate != nil else { return }
     // Called by the controller timer, including while the desktop is static.
     if lastMode != nil, !changingMode, let mode = Self.displayMode(win.screen), mode != lastMode {
       lastMode = mode
-      surface.events.async {
-        do { try session.send(mode) } catch { report(session, error.localizedDescription) }
-      }
+      surface.events.submit(mode)
     }
     let now = ProcessInfo.processInfo.systemUptime
     guard reportedAway != away || now - lastReport >= 5 else { return }
     lastReport = now
     reportedAway = away
-    surface.events.async {
-      do { try session.send(away ? ViewerActivity.away : ViewerActivity.busy) } catch {
-        report(session, error.localizedDescription)
-      }
-    }
+    surface.events.submit(away ? ViewerActivity.away : ViewerActivity.busy)
   }
   func stop(keepingWindow: Bool = false) {
-    if let monitor { NSEvent.removeMonitor(monitor) }
+    // The window may already belong to a replacement viewer.
+    guard !stopped else { return }
+    stopped = true
+    updateShortcuts(suspend: true)
+    if let monitor {
+      self.monitor = nil
+      NSEvent.removeMonitor(monitor)
+    }
     win.delegate = nil
     surface.presenter?.stop()
     win.contentView = nil

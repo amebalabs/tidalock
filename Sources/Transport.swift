@@ -148,13 +148,12 @@ final class Wire {
     var timeout = timeval(tv_sec: 8, tv_usec: 0)
     setsockopt(
       client, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout)))
-    let wire = Wire(fd: client)
-    wire.readTimeout(10)
-    return wire
+    return Wire(fd: client)
   }
-  func readTimeout(_ seconds: Int) {
-    var t = timeval(tv_sec: seconds, tv_usec: 0)
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, socklen_t(MemoryLayout.size(ofValue: t)))
+  func readTimeout(milliseconds: Int) throws {
+    var t = timeval(tv_sec: milliseconds / 1000, tv_usec: Int32(milliseconds % 1000) * 1000)
+    guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, socklen_t(MemoryLayout.size(ofValue: t))) == 0
+    else { throw Fault.unavailable }
   }
   func send(_ data: Data) throws {
     try data.withUnsafeBytes { bytes in
@@ -167,13 +166,16 @@ final class Wire {
       }
     }
   }
-  func readExactly(_ count: Int) throws -> Data {
+  func readExactly(_ count: Int, allowIdle: Bool = false) throws -> Data {
     var data = Data(count: count)
     try data.withUnsafeMutableBytes { bytes in
       var i = 0
       while i < count {
         let n = read(fd, bytes.baseAddress! + i, count - i)
         if n < 0 && errno == EINTR { continue }
+        // A quiet desktop can wait indefinitely between records. Once a
+        // record starts, every read must make progress within SO_RCVTIMEO.
+        if n < 0 && errno == EAGAIN && allowIdle && i == 0 { continue }
         guard n > 0 else { throw Fault.closed }
         i += n
       }
@@ -197,6 +199,9 @@ final class Session {
     offerRate: Int? = nil, menu: Bool = false
   ) throws {
     self.wire = wire
+    // One relative kernel timeout covers authentication and partial reads,
+    // with no extra poll or socket option calls on the packet path.
+    try wire.readTimeout(milliseconds: 10_000)
     let other = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: peer)
     let shared = try identity.sharedSecretFromKeyAgreement(with: other)
     let local = identity.publicKey.rawRepresentation
@@ -217,7 +222,7 @@ final class Session {
     let magic = Data("TIL1".utf8)
     let offer = offerRate.map { UInt8(min(120, max(60, $0))) }
     try send(offer.map { magic + Data([$0]) } ?? legacy)
-    let answer = try receive(limit: 5)
+    let answer = try receive(limit: 5, allowIdle: false)
     if menu { guard answer == legacy else { throw Fault.invalid } }
     // Extended roles are authenticated, never selected by UDP discovery.
     if host, let offer, answer.count == 5, answer.starts(with: Data("NAT1".utf8)),
@@ -234,7 +239,6 @@ final class Session {
       else { throw Fault.invalid }
       if let offer { tileRate = Int(min(offer, rate)) }
     }
-    wire.readTimeout(0)
   }
   private func counter(_ value: UInt64) -> Data {
     withUnsafeBytes(of: value.bigEndian) { Data($0) }
@@ -251,8 +255,8 @@ final class Session {
     }
     sent += 1
   }
-  func receive(limit: Int) throws -> Data {
-    let length = try wire.readExactly(4).withUnsafeBytes {
+  func receive(limit: Int, allowIdle: Bool = true) throws -> Data {
+    let length = try wire.readExactly(4, allowIdle: allowIdle).withUnsafeBytes {
       Int($0.loadUnaligned(as: UInt32.self).bigEndian)
     }
     guard length >= 28, length <= limit + 28 else { throw Fault.invalid }
@@ -285,7 +289,8 @@ final class Session {
     if packet.count == Self.chunkBytes {
       packet.reserveCapacity(limit)
       while true {
-        let part = try receive(limit: min(Self.chunkBytes, limit - packet.count))
+        // A full chunk promises another record, even for an exact multiple.
+        let part = try receive(limit: min(Self.chunkBytes, limit - packet.count), allowIdle: false)
         packet.append(part)
         if part.count < Self.chunkBytes { break }
       }

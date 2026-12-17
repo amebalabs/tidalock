@@ -86,6 +86,13 @@ final class TileDecoder {
     stale = Array(repeating: Array(repeating: UInt64.max, count: extent.rows), count: buffers.count)
   }
 
+  // A Motion header without any records reuses the entire previous image.
+  // No offset is applied unless a record requests a copy. A new extent
+  // always needs its own complete first frame.
+  func canReuseImage(for packet: Data) -> Bool {
+    previous != nil && packet.count == 4
+  }
+
   func decode(_ packet: Data, into slot: Int) throws {
     guard buffers.indices.contains(slot), slot != previous else { throw Fault.invalid }
     let reference = previous.flatMap { buffers[$0].baseAddress }
@@ -107,6 +114,33 @@ final class TileDecoder {
   }
 }
 
+// Protected by the presenter's lock. A Metal error and a dropped drawable
+// can both refer to the same draw. Only the latest attempt may request a
+// retry, and new frames or layout changes always take priority.
+struct PresentationSchedule {
+  private var scheduled = false
+  private var attempt: UInt64 = 0
+  private var retries = 0
+
+  mutating func enqueue(retry: UInt64? = nil) -> Bool {
+    if let retry {
+      guard !scheduled, retry == attempt, retries < 3 else { return false }
+      retries += 1
+    } else {
+      retries = 0
+      guard !scheduled else { return false }
+    }
+    scheduled = true
+    return true
+  }
+
+  mutating func begin() -> UInt64 {
+    scheduled = false
+    attempt &+= 1
+    return attempt
+  }
+}
+
 // A single waiting capture. Coalesce damage, not encoded deltas. The sender
 // has at most two unacknowledged frames on the wire, even if the receiver
 // stalls. Keep the last update when the screen stops moving.
@@ -115,6 +149,7 @@ final class CaptureMailbox<Image> {
     let image: Image
     var damage: Damage
     let capturedAt: TimeInterval
+    fileprivate let generation: UInt64
   }
   struct Acknowledgement {
     let capturedAt: TimeInterval
@@ -124,11 +159,33 @@ final class CaptureMailbox<Image> {
   private var pending: Update?
   private var stopped = false
   private var running = false
-  // Remember only timestamps, never the surfaces already on the wire.
-  private var outstanding: [TimeInterval] = []
+  private var generation: UInt64 = 0
+  private var delivered = false
+  // Only metadata, never surfaces already on the wire.
+  private var outstanding: [(capturedAt: TimeInterval, generation: UInt64)] = []
   private var lastProgress: TimeInterval = 0
   private let limited: Bool
   init(limited: Bool) { self.limited = limited }
+  // A restart changes the coordinate space. Drop any unsent capture but
+  // keep the sender and FIFO of acknowledgements for frames in flight.
+  func resetCapture() {
+    lock.lock()
+    defer { lock.unlock() }
+    pending = nil
+    generation &+= 1
+    delivered = false
+  }
+  var readyForInput: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return delivered && !stopped
+  }
+  // Legacy viewers have no decode acknowledgement.
+  func legacySent(_ update: Update) {
+    lock.lock()
+    defer { lock.unlock() }
+    if !limited && update.generation == generation { delivered = true }
+  }
   private func schedule() -> Bool {
     guard !running, !stopped, pending != nil, outstanding.count < 2 else { return false }
     running = true
@@ -141,7 +198,7 @@ final class CaptureMailbox<Image> {
     lock.lock()
     defer { lock.unlock() }
     guard !stopped else { return false }
-    var update = Update(image: image, damage: damage, capturedAt: capturedAt)
+    var update = Update(image: image, damage: damage, capturedAt: capturedAt, generation: generation)
     if let old = pending { update.damage.include(old.damage) }
     pending = update
     return schedule()
@@ -156,7 +213,7 @@ final class CaptureMailbox<Image> {
     pending = nil
     if limited {
       if outstanding.isEmpty { lastProgress = now }
-      outstanding.append(update.capturedAt)
+      outstanding.append((update.capturedAt, update.generation))
     }
     return update
   }
@@ -166,9 +223,10 @@ final class CaptureMailbox<Image> {
     lock.lock()
     defer { lock.unlock() }
     guard limited && !outstanding.isEmpty else { throw Fault.invalid }
-    let capturedAt = outstanding.removeFirst()
+    let frame = outstanding.removeFirst()
+    if frame.generation == generation { delivered = true }
     lastProgress = now
-    return Acknowledgement(capturedAt: capturedAt, resume: schedule())
+    return Acknowledgement(capturedAt: frame.capturedAt, resume: schedule())
   }
   // A quiet desktop never expires. Recover when TCP is still alive but
   // the peer has stopped decoding an outstanding frame.

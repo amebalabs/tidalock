@@ -20,12 +20,9 @@ let shader = """
 // by an unfinished GPU command. Superseded frames return their slot immediately.
 final class DisplayFrame {
   let texture: MTLTexture
-  let number: Int
-  let ready = CACurrentMediaTime()
   private let gate: DispatchSemaphore
-  init(_ texture: MTLTexture, number: Int, gate: DispatchSemaphore) {
+  init(_ texture: MTLTexture, gate: DispatchSemaphore) {
     self.texture = texture
-    self.number = number
     self.gate = gate
   }
   deinit { gate.signal() }
@@ -40,9 +37,9 @@ final class Presenter {
   private let commands: MTLCommandQueue
   private let rendering = DispatchQueue(label: "display.render", qos: .userInteractive)
   private let lock = NSLock()
-  private var latest: DisplayFrame?
+  private var latest: (frame: DisplayFrame, number: Int, ready: Double)?
   private var viewport: MTLViewport?
-  private var scheduled = false
+  private var schedule = PresentationSchedule()
   private var stopped = false
   private let displayRate = FrameRate("Present")
   private let presented: (Int, Double) -> Void
@@ -74,11 +71,13 @@ final class Presenter {
     scheduleIfNeeded()
   }
 
-  func submit(_ frame: DisplayFrame) {
+  // An unchanged image still requests presentation after a host restart.
+  // Keep its texture slot and timestamp each submission independently.
+  func submit(_ image: DisplayFrame?, number: Int) {
     lock.lock()
     defer { lock.unlock() }
-    guard !stopped else { return }
-    latest = frame
+    guard !stopped, let frame = image ?? latest?.frame else { return }
+    latest = (frame, number, CACurrentMediaTime())
     scheduleIfNeeded()
   }
 
@@ -89,30 +88,32 @@ final class Presenter {
     latest = nil
   }
 
-  private func scheduleIfNeeded() {
-    guard !scheduled, !stopped, latest != nil, viewport != nil else { return }
-    scheduled = true
+  private func scheduleIfNeeded(retry: UInt64? = nil) {
+    guard !stopped, latest != nil, viewport != nil, schedule.enqueue(retry: retry) else { return }
     rendering.async { [weak self] in autoreleasepool { self?.draw() } }
+  }
+
+  private func retry(_ attempt: UInt64) {
+    rendering.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+      guard let self else { return }
+      self.lock.lock()
+      self.scheduleIfNeeded(retry: attempt)
+      self.lock.unlock()
+    }
   }
 
   private func draw() {
     let drawable = layer.nextDrawable()
     // Pick the freshest frame *after* waiting for the display, not before.
     lock.lock()
-    scheduled = false
-    guard let frame = latest, let viewport, !stopped else {
+    let attempt = schedule.begin()
+    guard let (frame, number, ready) = latest, let viewport, !stopped else {
       lock.unlock()
       return
     }
     lock.unlock()
     guard let drawable, let cmd = commands.makeCommandBuffer() else {
-      // A timeout during a Space transition must not lose the final update.
-      rendering.asyncAfter(deadline: .now() + 0.02) { [weak self] in
-        guard let self else { return }
-        self.lock.lock()
-        self.scheduleIfNeeded()
-        self.lock.unlock()
-      }
+      retry(attempt)
       return
     }
     let pass = MTLRenderPassDescriptor()
@@ -120,19 +121,25 @@ final class Presenter {
     pass.colorAttachments[0].loadAction = .clear
     pass.colorAttachments[0].storeAction = .store
     pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1)
-    guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
+    guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else {
+      retry(attempt)
+      return
+    }
     enc.setViewport(viewport)
     enc.setRenderPipelineState(pipeline)
     enc.setFragmentTexture(frame.texture, index: 0)
     enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     enc.endEncoding()
-    cmd.addCompletedHandler { [frame] _ in withExtendedLifetime(frame) {} }
-    let number = frame.number
-    let ready = frame.ready
-    drawable.addPresentedHandler { [presented, displayRate] d in
+    cmd.addCompletedHandler { [weak self, frame] command in
+      withExtendedLifetime(frame) {}
+      if command.status == .error { self?.retry(attempt) }
+    }
+    drawable.addPresentedHandler { [weak self, presented, displayRate] d in
       if d.presentedTime > 0 {
         displayRate.mark(at: d.presentedTime, started: ready)
         presented(number, d.presentedTime)
+      } else {
+        self?.retry(attempt)
       }
     }
     cmd.present(drawable)
@@ -145,9 +152,9 @@ final class Presenter {
 final class VideoReceiver {
   private let session: Session
   private let presenter: Presenter
-  private let events: DispatchQueue
+  private let events: InputQueue
 
-  init(session: Session, presenter: Presenter, events: DispatchQueue) {
+  init(session: Session, presenter: Presenter, events: InputQueue) {
     self.session = session
     self.presenter = presenter
     self.events = events
@@ -190,28 +197,35 @@ final class VideoReceiver {
     let legacy = tiles == nil ? Decoder() : nil
     let permits = buffers.map { _ in DispatchSemaphore(value: 1) }
     let decodeRate = FrameRate("Decode")
+    var nextSlot = 0
     while true {
       let next: DesktopExtent? = try autoreleasepool {
         let packet =
           try tiles == nil ? session.receive(limit: frameBytes + bands * 4) : session.receiveFrame(limit: extent.packetLimit)
         if adaptive && packet.count == 8 { return try DesktopExtent(header: packet) }
-        let slot = number % buffers.count
         let start = FrameRate.time
+        if tiles?.canReuseImage(for: packet) == true {
+          // Keep the decoder's reference and next destination in sync.
+          // Even a zero-change packet consumes one host ACK credit.
+          events.submit(Session.decoded)
+          decodeRate.mark(size: packet.count, started: start)
+          presenter.submit(nil, number: number)
+          number += 1
+          return nil
+        }
+        let slot = nextSlot
+        nextSlot = (nextSlot + 1) % buffers.count
         let gate = permits[slot]
         gate.wait()
         if let tiles {
           try tiles.decode(packet, into: slot)
-          events.async { [session] in
-            do { try session.send(Session.decoded) } catch {
-              report(session, error.localizedDescription)
-            }
-          }
+          events.submit(Session.decoded)
         } else if let legacy {
           try legacy.decode(packet, into: buffers[slot].contents())
         }
-        let frame = DisplayFrame(textures[slot], number: number, gate: gate)
+        let frame = DisplayFrame(textures[slot], gate: gate)
         decodeRate.mark(size: packet.count, started: start)
-        presenter.submit(frame)
+        presenter.submit(frame, number: number)
         if number == 0 { firstImage() }
         number += 1
         return nil

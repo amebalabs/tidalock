@@ -1,5 +1,12 @@
 import AppKit
 
+extension UserDefaults {
+  var forwardSystemShortcuts: Bool {
+    get { object(forKey: "forwardSystemShortcuts") as? Bool ?? true }
+    set { set(newValue, forKey: "forwardSystemShortcuts") }
+  }
+}
+
 // Never deserialize an opaque event from another process. Rebuild the small set
 // of supported event types with the receiving Mac's own routing information.
 struct Input: Codable {
@@ -13,6 +20,30 @@ struct Input: Codable {
   var dx = 0.0, dy = 0.0
   var phase: Int64 = 0, momentum: Int64 = 0
   var repeated = false
+  // Forward physical key codes and modifiers, never translated text. A
+  // command equivalent can arrive without an event window in AppKit.
+  static func keyboard(_ event: NSEvent, focused: Bool, remoteMac: Bool) -> Input? {
+    guard focused else { return nil }
+    let kind: Kind
+    switch event.type {
+    case .keyDown: kind = .keyDown
+    case .keyUp: kind = .keyUp
+    case .flagsChanged: kind = .flags
+    default: return nil
+    }
+    let flags = event.modifierFlags
+    // Keep the existing local window shortcuts for reverse Omarchy sessions.
+    if !remoteMac && flags.contains(.command)
+      && ([12, 13].contains(event.keyCode) || (event.keyCode == 3 && flags.contains(.control)))
+    {
+      return nil
+    }
+    let input = Input(
+      kind: kind, key: event.keyCode, flags: UInt64(flags.rawValue),
+      repeated: kind == .keyDown && event.isARepeat)
+    return input.valid ? input : nil
+  }
+
   mutating func readScroll(_ event: NSEvent) {
     kind = .scroll
     let scale = event.hasPreciseScrollingDeltas ? 1.0 : 12.0
@@ -75,8 +106,105 @@ struct Input: Codable {
     return cg
   }
 }
+
+// One serial writer per viewer owns the session's send counter. The UI and
+// decoder can both enqueue work, so publish queue entries under the same lock
+// that protects the last unsent move. Never hold the lock during socket I/O.
+final class InputQueue {
+  private final class Move {
+    var input: Input
+    init(_ input: Input) { self.input = input }
+  }
+
+  private let writer = DispatchQueue(label: "input", qos: .userInteractive)
+  private let lock = NSLock()
+  private var tail: Move?
+  private let encoder = JSONEncoder()
+  private let send: (Data) throws -> Void
+  private let onError: (Error) -> Void
+
+  init(send: @escaping (Data) throws -> Void, onError: @escaping (Error) -> Void) {
+    self.send = send
+    self.onError = onError
+  }
+
+  // ACKs, activity, mode messages and all other inputs are ordering barriers.
+  func async(_ operation: @escaping () -> Void) {
+    lock.withLock {
+      tail = nil
+      writer.async { operation() }
+    }
+  }
+
+  func submit(_ packet: Data) {
+    async {
+      do { try self.send(packet) } catch { self.onError(error) }
+    }
+  }
+
+  func submit(_ input: Input) {
+    guard input.kind == .move else {
+      async { self.write(input) }
+      return
+    }
+    lock.withLock {
+      if let tail, tail.input.flags == input.flags, tail.input.button == input.button {
+        var combined = input
+        combined.dx += tail.input.dx
+        combined.dy += tail.input.dy
+        // Split long runs before accumulated deltas exceed protocol limits.
+        if combined.valid {
+          tail.input = combined
+          return
+        }
+      }
+      let move = Move(input)
+      tail = move
+      writer.async {
+        let snapshot = self.lock.withLock {
+          if self.tail === move { self.tail = nil }
+          return move.input
+        }
+        self.write(snapshot)
+      }
+    }
+  }
+
+  private func write(_ input: Input) {
+    do { try send(encoder.encode(input)) } catch { onError(error) }
+  }
+}
+
 final class Control {
-  var keys = Set<UInt16>(), buttons = [UInt32: Input]()
+  private let post: (CGEvent) -> Void
+  private(set) var keys = Set<UInt16>(), buttons = [UInt32: Input]()
+  private var modifiers = Set<UInt16>()
+  var hasHeldInput: Bool { !keys.isEmpty || !buttons.isEmpty || !modifiers.isEmpty }
+
+  init(post: @escaping (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }) {
+    self.post = post
+  }
+
+  // Focus can be lost while Command or another modifier is held. Track only
+  // momentary modifiers, never toggle Caps Lock when the viewer disconnects.
+  private func trackModifier(_ message: Input) {
+    let group: (mask: CGEventFlags, keys: [UInt16])
+    switch message.key {
+    case 54, 55: group = (.maskCommand, [54, 55])
+    case 56, 60: group = (.maskShift, [56, 60])
+    case 58, 61: group = (.maskAlternate, [58, 61])
+    case 59, 62: group = (.maskControl, [59, 62])
+    case 63: group = (.maskSecondaryFn, [63])
+    default: return
+    }
+    if message.flags & group.mask.rawValue == 0 {
+      modifiers.subtract(group.keys)
+    } else if !modifiers.insert(message.key).inserted {
+      // One side can come up while the other keeps the same aggregate flag.
+      modifiers.remove(message.key)
+    }
+  }
+
   func apply(_ message: Input, to bounds: CGRect) {
     if message.kind == .release {
       release(bounds)
@@ -84,22 +212,28 @@ final class Control {
     }
     guard let event = message.event(in: bounds) else { return }
     switch message.kind {
+    case .flags: trackModifier(message)
     case .keyDown: keys.insert(message.key)
     case .keyUp: keys.remove(message.key)
     case .down, .drag: buttons[message.button] = message
     case .up: buttons.removeValue(forKey: message.button)
     default: break
     }
-    event.post(tap: .cghidEventTap)
+    post(event)
   }
   func release(_ bounds: CGRect) {
-    for key in keys { Input(kind: .keyUp, key: key).event(in: bounds)?.post(tap: .cghidEventTap) }
+    func releaseEvent(_ message: Input) {
+      if let event = message.event(in: bounds) { post(event) }
+    }
+    for key in keys { releaseEvent(Input(kind: .keyUp, key: key)) }
+    for key in modifiers { releaseEvent(Input(kind: .flags, key: key)) }
     for var m in buttons.values {
       m.kind = .up
       m.flags = 0
-      m.event(in: bounds)?.post(tap: .cghidEventTap)
+      releaseEvent(m)
     }
     keys.removeAll()
+    modifiers.removeAll()
     buttons.removeAll()
   }
 }

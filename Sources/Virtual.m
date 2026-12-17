@@ -26,25 +26,69 @@
 static CGVirtualDisplay *display;
 static unsigned int requestedRate;
 void releaseDisplay(void) { display = nil; }
-CGDirectDisplayID makeDisplay(unsigned int refreshRate) {
-  // Keep the desktop (and its windows) on a short authenticated reconnect.
-  if (display && requestedRate == refreshRate &&
-      CGDisplayIsActive(display.displayID))
+
+// WindowServer may defer removing a display until after wake. Trying to
+// register its identity again during that interval fails.
+static const unsigned int vendor = 0xF0AD, product = 5120, serial = 5710;
+static BOOL identityInUse(void) {
+  CGDirectDisplayID ids[32];
+  uint32_t count = 0;
+  if (CGGetOnlineDisplayList(32, ids, &count) != kCGErrorSuccess)
+    return YES;
+  for (uint32_t i = 0; i < count; i++) {
+    if (CGDisplayVendorNumber(ids[i]) == vendor &&
+        CGDisplayModelNumber(ids[i]) == product &&
+        CGDisplaySerialNumber(ids[i]) == serial)
+      return YES;
+  }
+  return NO;
+}
+
+static BOOL configure(unsigned int rate, const uint32_t *widths, size_t count) {
+  CGVirtualDisplaySettings *settings =
+      [NSClassFromString(@"CGVirtualDisplaySettings") new];
+  settings.hiDPI = 1;
+  NSMutableArray *modes = [NSMutableArray arrayWithCapacity:count];
+  for (size_t i = 0; i < count; i++) {
+    CGVirtualDisplayMode *mode = [[NSClassFromString(@"CGVirtualDisplayMode")
+        alloc] initWithWidth:widths[i]
+                      height:widths[i] * 9 / 16
+                 refreshRate:rate];
+    if (!mode)
+      return NO;
+    [modes addObject:mode];
+  }
+  settings.modes = modes;
+  return [display applySettings:settings];
+}
+
+CGDirectDisplayID makeVirtualDisplay(unsigned int refreshRate,
+                                     const uint32_t *widths, size_t count) {
+  if (!widths || !count)
+    return 0;
+  // Sleep can make an online display inactive. Keep its desktop and windows.
+  if (display && CGDisplayIsOnline(display.displayID)) {
+    if (requestedRate != refreshRate && CGDisplayIsActive(display.displayID) &&
+        configure(refreshRate, widths, count))
+      requestedRate = refreshRate;
     return display.displayID;
+  }
   display = nil;
-  requestedRate = refreshRate;
-  if (!NSClassFromString(@"CGVirtualDisplayMode") ||
+  if (identityInUse() || !NSClassFromString(@"CGVirtualDisplayMode") ||
       !NSClassFromString(@"CGVirtualDisplaySettings"))
     return 0;
   CGVirtualDisplayDescriptor *d =
       [NSClassFromString(@"CGVirtualDisplayDescriptor") new];
   d.name = @"Tidalock 5K";
   d.queue = dispatch_get_main_queue();
-  d.vendorID = 0xF0AD;
-  d.productID = 5120;
-  d.serialNum = 5710;
-  d.maxPixelsWide = 5120;
-  d.maxPixelsHigh = 2880;
+  d.vendorID = vendor;
+  d.productID = product;
+  d.serialNum = serial;
+  unsigned int largest = widths[0];
+  for (size_t i = 1; i < count; i++)
+    largest = MAX(largest, widths[i]);
+  d.maxPixelsWide = largest * 2;
+  d.maxPixelsHigh = largest * 2 * 9 / 16;
   d.sizeInMillimeters = CGSizeMake(596.7, 335.7);
   d.redPrimary = CGPointMake(.68, .32);
   d.greenPrimary = CGPointMake(.265, .69);
@@ -52,23 +96,21 @@ CGDirectDisplayID makeDisplay(unsigned int refreshRate) {
   d.whitePoint = CGPointMake(.3127, .329);
   display =
       [[NSClassFromString(@"CGVirtualDisplay") alloc] initWithDescriptor:d];
-  CGVirtualDisplaySettings *settings =
-      [NSClassFromString(@"CGVirtualDisplaySettings") new];
-  settings.hiDPI = 1;
-  settings.modes = @[ [[NSClassFromString(@"CGVirtualDisplayMode") alloc]
-      initWithWidth:2560
-             height:1440
-        refreshRate:refreshRate] ];
-  if ([display applySettings:settings])
-    return display.displayID;
-  if (refreshRate != 60) {
-    settings.modes = @[ [[NSClassFromString(@"CGVirtualDisplayMode") alloc]
-        initWithWidth:2560
-               height:1440
-          refreshRate:60.0] ];
-    if ([display applySettings:settings])
-      return display.displayID;
+  if (!display && count > 1 && !identityInUse()) {
+    // Some configurations support 5K but reject a larger backing surface.
+    d.maxPixelsWide = widths[0] * 2;
+    d.maxPixelsHigh = widths[0] * 2 * 9 / 16;
+    count = 1;
+    display =
+        [[NSClassFromString(@"CGVirtualDisplay") alloc] initWithDescriptor:d];
   }
+  if (!display)
+    return 0;
+  requestedRate = refreshRate;
+  if (configure(refreshRate, widths, count) ||
+      (refreshRate != 60 && configure(60, widths, count)) ||
+      configure(60, widths, 1))
+    return display.displayID;
   display = nil;
   return 0;
 }

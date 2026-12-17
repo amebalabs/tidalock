@@ -87,6 +87,38 @@ func streamingTests() throws {
   precondition(!box.offer(301, damage: bits))
   print("PASS bounded capture, damage union and final frame after 298 queued updates")
 
+  // Two old frames are on the wire and a third is waiting at a scale change.
+  let tiled = CaptureMailbox<Int>(limited: true)
+  precondition(!tiled.readyForInput && tiled.offer(1, damage: bits))
+  precondition(tiled.take()?.image == 1)
+  precondition(!tiled.offer(2, damage: bits) && tiled.take()?.image == 2)
+  precondition(tiled.take() == nil && !tiled.offer(3, damage: bits))
+  tiled.resetCapture()
+  let old = try tiled.acknowledge()
+  precondition(!old.resume && !tiled.readyForInput)  // Pending frame 3 was dropped.
+  precondition(tiled.offer(4, damage: .full) && tiled.take()?.image == 4)
+  _ = try tiled.acknowledge()
+  precondition(!tiled.readyForInput)
+  _ = try tiled.acknowledge()
+  precondition(tiled.readyForInput)
+  tiled.resetCapture()
+  precondition(!tiled.readyForInput)
+  rejects { _ = try tiled.acknowledge() }
+
+  let legacy = CaptureMailbox<Int>(limited: false)
+  precondition(legacy.offer(1, damage: .full))
+  let sending = legacy.take()!
+  legacy.resetCapture()
+  legacy.legacySent(sending)
+  precondition(!legacy.readyForInput && !legacy.offer(2, damage: .full))
+  let fresh = legacy.take()!
+  precondition(!legacy.readyForInput && fresh.image == 2)
+  legacy.legacySent(fresh)
+  precondition(legacy.readyForInput)
+  legacy.stop()
+  precondition(!legacy.readyForInput)
+  print("PASS input waits for the current capture's decode ACK or legacy send after restart")
+
   for (a, b, want): (Int?, Int?, Int?) in [
     (120, 60, 60), (120, 120, 120), (nil, 120, nil), (120, nil, nil), (144, 90, 90),
   ] {
@@ -117,6 +149,10 @@ func streamingTests() throws {
             precondition(ack == Session.decoded)
           }
           try host.send(Data([1, 2, 3]))
+          // Losing the connection between two authenticated records must
+          // never deliver a partial frame to the decoder.
+          try host.send(Data(repeating: 42, count: Session.chunkBytes))
+          one.stop()
         }
       } catch { fatalError("Test host failed: \(error)") }
     }
@@ -131,11 +167,16 @@ func streamingTests() throws {
         try viewer.send(Session.decoded)
       }
       rejects { _ = try viewer.receiveFrame() }
+      do {
+        _ = try viewer.receiveFrame()
+        fatalError("Accepted an incomplete frame after disconnect")
+      } catch Fault.closed {}
     }
     precondition(done.wait(timeout: .now() + 5) == .success)
   }
   print(
-    "PASS authenticated refresh negotiation, 0.2 fallback, chunk boundaries and acknowledgements")
+    "PASS authenticated refresh negotiation, 0.2 fallback, chunk boundaries, acknowledgements and mid-frame disconnects")
+  try transportStallTests()
 }
 
 func tileTests() throws {

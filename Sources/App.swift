@@ -58,6 +58,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   let stack = NSStackView()
   let discovery = Discovery()
   let desktopMenu = DesktopMenu()
+  let scalePanel = ScalePanel()
   var role = UserDefaults.standard.string(forKey: "role").flatMap(Role.init(rawValue:))
   var choosing = false
   var viewOnly = UserDefaults.standard.bool(forKey: "viewOnly") {
@@ -74,7 +75,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       input: screen && !viewOnly && AXIsProcessTrusted())
   }
   var active: Session?
-  var viewer: Viewer?
+  let remoteDesktopsMenu = NSMenu(title: "Remote Desktops")
+  let remoteDesktopsItem = NSMenuItem()
+  var viewer: Viewer? {
+    didSet { remoteDesktopsItem.isHidden = viewer?.controlsMac != true }
+  }
   var host: Host?
   var generation = 0
   var idle = true
@@ -89,6 +94,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var updates: Updates?
   var relaunch = RelaunchState.consume()
   var sleeping = false
+  var sessionInactive = false
+  var displayWake = DisplayWake()
   var reconnectWindow: NSWindow?
   var reconnectDeadline: TimeInterval?
   var displayDeadline: TimeInterval?
@@ -103,35 +110,27 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var waiting = false
   func applicationDidFinishLaunching(_ notification: Notification) {
     let bar = NSMenu()
-    func submenu(_ title: String) -> NSMenu {
-      let menu = NSMenu(title: title)
-      let root = NSMenuItem()
-      root.submenu = menu
-      bar.addItem(root)
-      return menu
-    }
-    let main = submenu("Tidalock")
+    let main = bar.submenu("Tidalock")
     updates = Updates(
       canRestart: { [weak self] in self?.safeToRestart ?? false },
       saveState: { [weak self] in self?.prepareForUpdate() })
     updates?.addItems(to: main)
     if updates != nil { main.addItem(.separator()) }
-    main.addItem(
-      withTitle: "Change Mac Role…", action: #selector(choose), keyEquivalent: ","
-    ).target = self
-    main.addItem(withTitle: "Forget Computer…", action: #selector(forget), keyEquivalent: "")
-      .target = self
+    main.command("Change Mac Role…", self, #selector(choose))
+    main.command("Virtual Display Settings…", self, #selector(showScalePanel), key: ",")
+    main.command("Forget Computer…", self, #selector(forget))
     main.addItem(.separator())
     main.addItem(
       withTitle: "Quit Tidalock", action: #selector(NSApplication.terminate(_:)),
       keyEquivalent: "q")
-    let view = submenu("Window")
+    let view = bar.submenu("Window")
     view.addItem(
       withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)),
       keyEquivalent: "f"
     ).keyEquivalentModifierMask = [.command, .control]
     view.addItem(
       withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+    installRemoteDesktops(in: bar)
     NSApp.mainMenu = bar
     window.title = "Tidalock"
     window.isRestorable = false
@@ -172,6 +171,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(screenAwake), name: NSWorkspace.screensDidWakeNotification,
       object: nil)
+    NSWorkspace.shared.notificationCenter.addObserver(
+      self, selector: #selector(sessionInactiveNow),
+      name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(sessionAvailable),
       name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
@@ -232,6 +234,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   @objc func choose() {
     guard idle else { return }
+    scalePanel.close()
     if pairing != nil {
       forget()
       guard pairing == nil else { return }
@@ -386,6 +389,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       home()
       return
     }
+    requestAccess(step)
+    refreshAccess()
+  }
+  func requestAccess(_ step: SetupStep) {
     if permissionAttempt == step {
       let pane = step == .screen ? "Privacy_ScreenCapture" : "Privacy_Accessibility"
       NSWorkspace.shared.open(
@@ -393,7 +400,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       return
     }
     permissionAttempt = step
-    drawPermissions(step)
+    if viewer == nil { drawPermissions(step) }
     // Let macOS show its consent dialog. Opening another pane at the same
     // time can cover that dialog on a headless Mac.
     if step == .screen {
@@ -401,7 +408,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     } else {
       _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
     }
-    refreshAccess()
   }
   func refreshAccess() {
     guard !blocked, idle, !choosing, role == .secondary else { return }
@@ -413,7 +419,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       if configuring && pairing != nil { window.makeKeyAndOrderFront(nil) }
     }
   }
-  func applicationDidBecomeActive(_ note: Notification) { refreshAccess() }
+  func applicationDidBecomeActive(_ note: Notification) {
+    refreshAccess()
+    viewer?.updateShortcuts()
+  }
+  func applicationWillResignActive(_ note: Notification) { viewer?.resignControl() }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
     relaunch = nil
@@ -422,8 +432,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       if viewer.win.isMiniaturized { viewer.win.deminiaturize(nil) }
       viewer.win.makeKeyAndOrderFront(nil)
       viewer.win.makeFirstResponder(viewer.surface)
-      viewer.surface.needsLayout = true
-      viewer.surface.layoutSubtreeIfNeeded()
+      viewer.surface.refreshDisplay()
       viewerMode.restore()
       restoreViewerMode()
     } else if let reconnectWindow {
@@ -434,16 +443,40 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     return false
   }
+  func applicationDidChangeScreenParameters(_ notification: Notification) {
+    host?.displayLayoutChanged()
+  }
+  @objc func sessionInactiveNow() {
+    sessionInactive = true
+    host?.releaseInput()
+    viewer?.resignControl()
+  }
   @objc func sessionAvailable() {
+    sessionInactive = false
+    viewer?.updateShortcuts()
     if blocked { retryKey() } else { refreshAccess() }
   }
+  private var streamingVirtualDisplay: Bool {
+    guard !waiting, let active, !active.nativeDisplay, active.reverseControl == nil else {
+      return false
+    }
+    return host != nil || viewer != nil
+  }
+
   @objc func wake() {
     discovery.reset()
     if blocked {
       retryKey()
       return
     }
-    if !idle { end(nil) }
+    if streamingVirtualDisplay {
+      Logger().notice("Keeping virtual display session across system wake")
+      // Either wake notification can arrive first. If screens are still
+      // asleep, screenAwake will refresh capture once they return.
+      if displayWake.canConfigure(at: FrameRate.time, sleeping: sleeping) { refreshAfterWake() }
+    } else if !idle {
+      end(nil)
+    }
     recovery.connected()
   }
   func tick() {
@@ -455,19 +488,28 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     expireReconnectState()
     guard !blocked, !choosing, let role else { return }
     if Date().timeIntervalSince(checkedAt) > 0.75 { refreshAccess() }
+    let wasAvailable = discovery.available
     do { try discovery.poll(role, ready: !configuring && !recovery.paused) } catch {
       discovery.reset()
-      if !idle {
+      // Discovery finds new peers. A bridge address or listener can be
+      // temporarily unavailable while the bound TCP stream is still healthy.
+      if wasAvailable && streamingVirtualDisplay {
+        Logger().notice("Discovery interrupted during virtual sharing, monitoring active socket")
+      }
+      if !idle && !streamingVirtualDisplay {
         end("Thunderbolt disconnected.")
         return
       }
     }
     if !idle {
       restoreViewerMode()
+      host?.checkCapture()
+      viewer?.checkShortcutAccess()
       viewer?.reportActivity(away: viewerAway)
       // TCP keepalives detect a lost cable even when the desktop is still.
       // Discovery packets can be delayed while either app is in the background.
       if host?.stalled == true {
+        Logger().notice("Ending session after missing frame acknowledgements")
         end("The viewer stopped responding.")
         return
       }
@@ -508,6 +550,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     begin(peer, incoming: nil)
   }
   func begin(_ peer: Peer, incoming: Wire?) {
+    scalePanel.close()
     idle = false
     waiting = true
     started = Date()
@@ -608,7 +651,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       control ? "Sharing with control" : "Sharing for viewing",
       session.nativeDisplay ? "Sharing your built-in display." : "Sharing Tidalock 5K.",
       model: request?.info.model)
-    row([button("Pause Sharing", #selector(togglePause))])
+    var buttons = [button("Pause Sharing", #selector(togglePause))]
+    if !session.nativeDisplay {
+      buttons.append(button("Display Settings…", #selector(showScalePanel)))
+    }
+    row(buttons)
     window.orderOut(nil)
     do { try session.send(Data([control ? 1 : 0])) } catch {
       end("The viewer disconnected.")
@@ -660,11 +707,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     active = nil
     old?.wire.stop()
     let reconnecting = pairing != nil && !recovery.paused
+    if old != nil {
+      Logger().notice(
+        "Session ended, paired retry \(reconnecting, privacy: .public), reason \(message ?? "local stop", privacy: .private)"
+      )
+    }
     if let host {
-      host.stop(keepDisplay: reconnecting)
-      if reconnecting { displayDeadline = ProcessInfo.processInfo.systemUptime + Self.reconnectGrace }
+      if host.stop(keepDisplay: reconnecting) {
+        displayDeadline = ProcessInfo.processInfo.systemUptime + Self.reconnectGrace
+      }
     }
     host = nil
+    scalePanel.close()
     if let viewer, old?.reverseControl == nil, reconnecting, viewer.win.isVisible, !hiddenViewer {
       keepWindow(viewer)
     } else {
