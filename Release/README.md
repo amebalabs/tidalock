@@ -1,6 +1,6 @@
 # macOS releases
 
-Pull requests and branch pushes run the Mac and Linux checks without signing credentials. Local builds are ad hoc signed. Sparkle runs only when the release pipeline adds the update feed and public key.
+GitHub Actions builds use ad hoc signing until the dedicated Developer ID signing job. [Local builds](../README.md#build-on-macos) use Apple Development signing when available. Sparkle runs only when the release pipeline adds the update feed and public key.
 
 ## Test the signing pipeline
 

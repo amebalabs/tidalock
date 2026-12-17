@@ -125,7 +125,13 @@ make install
 open ~/Applications/Tidalock.app
 ```
 
-Local builds are ad hoc signed. macOS may request permissions again after a rebuild. Use `make package` for a local archive.
+Local builds automatically use a valid **Apple Development** certificate and its private key from your Keychain. The first time the signed build requests access to **Tidalock pairing**, choose **Always Allow** if you trust the build. Rebuilding with the same identity lets Keychain recognize it. Switching between development and release builds can prompt again.
+
+If you don’t have a development certificate, create one in **Xcode → Settings → Accounts → Manage Certificates**. Without one, builds fall back to ad hoc signing and may prompt again after each change.
+
+When several identities are available, Tidalock checks them in fingerprint order and selects the first that passes macOS code signing and revocation checks. If macOS cannot confirm any candidate’s status, the build stops. Check your network connection and certificate validity before retrying.
+
+To pin an identity, run `security find-identity -v -p codesigning` and set `TIDALOCK_SIGN_IDENTITY` to the 40-character fingerprint of the Apple Development entry. Pinned identities must pass the same checks. Set it to `-` for ad hoc signing. The next `make install` picks up changes without a clean build. Use `make package` for a local archive.
 
 ## Compatibility and privacy
 

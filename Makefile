@@ -13,7 +13,18 @@ build/Tiles.o: Sources/Tiles.c Sources/Tiles.h Makefile
 build/sparkle/.verified: Scripts/sparkle.sh
 	bash Scripts/sparkle.sh
 
-build/app.stamp: build/sparkle/.verified Scripts/sign.sh build/Tiles.o Sources/* Info.plist Makefile Icon.swift
+# Recheck the Keychain on each app build. Preserve the timestamp when the
+# identity is unchanged so a no-op install doesn't recompile the app.
+.PHONY: FORCE
+FORCE:
+build/development-identity: FORCE Scripts/development-identity.sh
+	@mkdir -p build
+	@set -e; identity=$$(bash Scripts/development-identity.sh); \
+	if [[ ! -f "$@" || "$$(cat "$@")" != "$$identity" ]]; then \
+		printf '%s\n' "$$identity" > "$@"; \
+	fi
+
+build/app.stamp: build/sparkle/.verified build/development-identity Scripts/sign.sh build/Tiles.o Sources/* Info.plist Makefile Icon.swift
 	@mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
 	clang -target arm64-apple-macos14.0 -O2 -fobjc-arc -c Sources/Virtual.m -o build/Virtual.o
 	swiftc -target arm64-apple-macos14.0 -swift-version 5 -whole-module-optimization -O -import-objc-header Sources/Virtual.h Sources/*.swift build/Virtual.o build/Tiles.o $(SPARKLE) -o "$(APP)/Contents/MacOS/Tidalock"
@@ -21,11 +32,11 @@ build/app.stamp: build/sparkle/.verified Scripts/sign.sh build/Tiles.o Sources/*
 	swift Icon.swift
 	iconutil -c icns build/App.iconset -o "$(APP)/Contents/Resources/App.icns"
 	cp build/sparkle/LICENSE "$(APP)/Contents/Resources/Sparkle-LICENSE"
-	@set -e; tmp=$$(mktemp -d); trap 'rm -r "$$tmp"' EXIT; \
+	@set -e; tmp=$$(mktemp -d "$${TMPDIR:-.}/tidalock-app.XXXXXXXX"); trap 'rm -r "$$tmp"' EXIT; \
 	app="$$tmp/Tidalock.app"; \
 	ditto --noextattr --norsrc "$(APP)" "$$app"; \
 	ditto --noextattr --norsrc build/sparkle/Sparkle.framework "$$app/Contents/Frameworks/Sparkle.framework"; \
-	bash Scripts/sign.sh "$$app" -; \
+	bash Scripts/sign.sh "$$app" "$$(cat build/development-identity)" development; \
 	stage=$$(mktemp -d build/.stage.XXXXXXXX); \
 	trap 'rm -r "$$tmp" "$$stage"' EXIT; \
 	ditto --noextattr --norsrc "$$app" "$$stage/Tidalock.app"; \
@@ -37,6 +48,7 @@ build/app.stamp: build/sparkle/.verified Scripts/sign.sh build/Tiles.o Sources/*
 	@touch $@
 
 test: build/Tests
+	bash Tests/signing.sh
 	build/Tests
 
 build/Tests: build/Tiles.o $(CORE) Tests/*.swift
