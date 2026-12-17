@@ -77,7 +77,7 @@ With the viewer focused, open **Remote Desktops** next to **Window** on the view
 2. Check **Swipe Between Remote Desktops** and allow Accessibility on the viewing Mac. The setting starts off and is remembered between sessions.
 3. Focus the viewer and keep the pointer over the remote image. Swipe up with three or four fingers for Mission Control, then click **+** to create a Space. Swipe horizontally to switch one Space at a time. A downward App Exposé gesture sends **Control-↓**. Hold **⌘** before starting the swipe to switch Spaces on the viewing Mac instead.
 
-Swipe forwarding is experimental. It uses undocumented Dock events and requires the corresponding gestures under **Trackpad → More Gestures** on the viewing Mac. The menu shows permission and focus hints and the last swipe sent. **Previous Desktop** and **Next Desktop** also work from the menu with forwarding off. The shared Mac needs its standard Mission Control shortcuts enabled (**Control-↑**, **Control-←**, **Control-→**, **Control-↓**).
+Swipe forwarding is experimental. It uses undocumented Dock events and requires the corresponding gestures under **Trackpad → More Gestures** on the viewing Mac. The menu shows permission and focus hints and the last swipe sent. **Previous Desktop** and **Next Desktop** also work from the menu with forwarding off. The default bindings are **Control-↑**, **Control-←**, **Control-→** and **Control-↓**. If the shared Mac uses **F12** for Mission Control or **Control-Option-←/→** for Spaces, select the matching options under **Remote Desktops → Shared Mac Shortcuts** on the viewer. They apply to both swipes and menu commands. Forgetting the pairing clears the overrides.
 
 ### Adjust the virtual desktop
 

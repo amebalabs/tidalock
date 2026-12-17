@@ -1,20 +1,43 @@
 import CoreGraphics
 import Foundation
 
-// Use the same Control + arrow shortcuts that macOS exposes for Spaces.
-// Existing Mac hosts can receive them without negotiating a new packet type.
+// The viewer cannot read the paired Mac's Mission Control preferences.
+// Match its bindings using only the existing, validated keyboard messages.
+enum DesktopBinding: String, CaseIterable {
+  case f12 = "remoteMissionControlF12"
+  case option = "remoteSpacesWithOption"
+
+  var title: String {
+    switch self {
+    case .f12: return "Use F12 for Mission Control"
+    case .option: return "Use ⌃⌥← and ⌃⌥→ to Switch Desktops"
+    }
+  }
+}
+
 enum RemoteDesktopAction: Int {
   case previous = 123, next = 124, appExpose = 125, missionControl = 126
 
-  var inputs: [Input] {
-    let control = CGEventFlags.maskControl.rawValue
-    let arrow = UInt16(rawValue)
-    return [
-      Input(kind: .flags, key: 59, flags: control),
-      Input(kind: .keyDown, key: arrow, flags: control),
-      Input(kind: .keyUp, key: arrow, flags: control),
-      Input(kind: .flags, key: 59),
-    ]
+  func inputs(using defaults: UserDefaults) -> [Input] {
+    let f12 = self == .missionControl && defaults.bool(forKey: DesktopBinding.f12.rawValue)
+    let option = (self == .previous || self == .next)
+      && defaults.bool(forKey: DesktopBinding.option.rawValue)
+    let key: UInt16 = f12 ? 111 : UInt16(rawValue)
+    var messages = [Input]()
+    var flags = CGEventFlags()
+    func modifier(_ code: UInt16, _ flag: CGEventFlags) {
+      flags.formSymmetricDifference(flag)
+      messages.append(Input(kind: .flags, key: code, flags: flags.rawValue))
+    }
+    if !f12 { modifier(59, .maskControl) }
+    if option { modifier(58, .maskAlternate) }
+    // macOS includes the function flag on the arrow or F-key itself.
+    let keyFlags = flags.union(.maskSecondaryFn).rawValue
+    messages.append(Input(kind: .keyDown, key: key, flags: keyFlags))
+    messages.append(Input(kind: .keyUp, key: key, flags: keyFlags))
+    if option { modifier(58, .maskAlternate) }
+    if !f12 { modifier(59, .maskControl) }
+    return messages
   }
 }
 

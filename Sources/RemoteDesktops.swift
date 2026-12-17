@@ -88,7 +88,7 @@ extension Viewer {
       !app.sleeping, !app.sessionInactive, surface.buttons.isEmpty else { return }
     // Position the pointer in the remote Spaces bar for the Add (+) button.
     if action == .missionControl { surface.send(Input(kind: .move, x: 0.5, y: 0.01)) }
-    for input in action.inputs { surface.send(input) }
+    for input in action.inputs(using: .standard) { surface.send(input) }
   }
 }
 
@@ -146,6 +146,23 @@ extension Controller {
     ] {
       item(title, #selector(remoteDesktopAction(_:))).tag = action.rawValue
     }
+    controls.addItem(.separator())
+    let shortcuts = NSMenu(title: "Shared Mac Shortcuts")
+    controls.addItem(withTitle: shortcuts.title, action: nil, keyEquivalent: "").submenu = shortcuts
+    for binding in DesktopBinding.allCases {
+      let entry = shortcuts.addItem(
+        withTitle: binding.title, action: #selector(toggleDesktopBinding(_:)), keyEquivalent: "")
+      entry.target = self
+      entry.representedObject = binding.rawValue
+      entry.state = UserDefaults.standard.bool(forKey: binding.rawValue) ? .on : .off
+    }
+  }
+
+  @objc func toggleDesktopBinding(_ sender: NSMenuItem) {
+    guard viewer?.controlsMac == true, let key = sender.representedObject as? String,
+      let binding = DesktopBinding(rawValue: key) else { return }
+    let defaults = UserDefaults.standard
+    defaults.set(!defaults.bool(forKey: binding.rawValue), forKey: binding.rawValue)
   }
 
   @objc func toggleDesktopSwipes() {

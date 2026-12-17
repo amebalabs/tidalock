@@ -88,13 +88,16 @@ func testDesktopSwipes() throws {
   precondition(route(sample(1)) == .consume)
   precondition(route(sample(4, v: -2)) == .send(.previous))
 
+  let suite = "Tidalock.DesktopTests." + UUID().uuidString
+  let defaults = UserDefaults(suiteName: suite)!
+  defer { defaults.removePersistentDomain(forName: suite) }
   let decoder = JSONDecoder(), encoder = JSONEncoder()
   for (action, arrow): (RemoteDesktopAction, UInt16) in [
     (.previous, 123), (.next, 124), (.appExpose, 125), (.missionControl, 126),
   ] {
     var events = [CGEvent]()
     let control = Control { events.append($0) }
-    for input in action.inputs {
+    for input in action.inputs(using: defaults) {
       let message = try decoder.decode(Input.self, from: encoder.encode(input))
       precondition(message.valid)
       control.apply(message, to: .zero)
@@ -102,8 +105,26 @@ func testDesktopSwipes() throws {
     precondition(events.map(\.type) == [.flagsChanged, .keyDown, .keyUp, .flagsChanged])
     let codes = events.map { $0.getIntegerValueField(.keyboardEventKeycode) }
     precondition(codes == [59, Int64(arrow), Int64(arrow), 59])
-    precondition(events.prefix(3).allSatisfy { $0.flags == .maskControl })
+    precondition(events.first?.flags == .maskControl)
+    precondition(events[1].flags.rawValue == 0x840000 && events[2].flags == events[1].flags)
     precondition(events.last?.flags.rawValue == 0 && !control.hasHeldInput)
   }
-  print("PASS native desktop swipes, Command bypass, cancellation and remote Spaces shortcuts")
+  defaults.set(true, forKey: DesktopBinding.f12.rawValue)
+  defaults.set(true, forKey: DesktopBinding.option.rawValue)
+  for (action, keys, flags): (RemoteDesktopAction, [UInt16], [UInt64]) in [
+    (.missionControl, [111, 111], [0x800000, 0x800000]),
+    (.previous, [59, 58, 123, 123, 58, 59], [0x40000, 0xc0000, 0x8c0000, 0x8c0000, 0x40000, 0]),
+    (.next, [59, 58, 124, 124, 58, 59], [0x40000, 0xc0000, 0x8c0000, 0x8c0000, 0x40000, 0]),
+    (.appExpose, [59, 125, 125, 59], [0x40000, 0x840000, 0x840000, 0]),
+  ] {
+    let inputs = action.inputs(using: defaults)
+    precondition(inputs.map(\.key) == keys && inputs.map(\.flags) == flags)
+    var events = [CGEvent]()
+    let control = Control { events.append($0) }
+    for input in inputs { control.apply(input, to: .zero) }
+    precondition(events.map { $0.flags.rawValue } == flags)
+    precondition(events.filter { $0.type == .keyDown }.count == 1)
+    precondition(events.filter { $0.type == .keyUp }.count == 1 && !control.hasHeldInput)
+  }
+  print("PASS desktop swipes, Command bypass, cancellation and alternate Mac shortcuts")
 }

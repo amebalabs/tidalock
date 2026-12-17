@@ -178,6 +178,9 @@ extension Controller: NSMenuDelegate {
       keychainError()
       return
     }
+    for binding in DesktopBinding.allCases {
+      UserDefaults.standard.removeObject(forKey: binding.rawValue)
+    }
     desktopMenu.reset()
     pairing = nil
     discovery.reset()
