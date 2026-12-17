@@ -149,6 +149,10 @@ func streamingTests() throws {
             precondition(ack == Session.decoded)
           }
           try host.send(Data([1, 2, 3]))
+          // Losing the connection between two authenticated records must
+          // never deliver a partial frame to the decoder.
+          try host.send(Data(repeating: 42, count: Session.chunkBytes))
+          one.stop()
         }
       } catch { fatalError("Test host failed: \(error)") }
     }
@@ -163,11 +167,15 @@ func streamingTests() throws {
         try viewer.send(Session.decoded)
       }
       rejects { _ = try viewer.receiveFrame() }
+      do {
+        _ = try viewer.receiveFrame()
+        fatalError("Accepted an incomplete frame after disconnect")
+      } catch Fault.closed {}
     }
     precondition(done.wait(timeout: .now() + 5) == .success)
   }
   print(
-    "PASS authenticated refresh negotiation, 0.2 fallback, chunk boundaries and acknowledgements")
+    "PASS authenticated refresh negotiation, 0.2 fallback, chunk boundaries, acknowledgements and mid-frame disconnects")
 }
 
 func tileTests() throws {

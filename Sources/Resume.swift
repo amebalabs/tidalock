@@ -9,6 +9,10 @@ extension Controller {
   @objc func screenAwake() {
     guard sleeping else { return }
     sleeping = false
+    refreshAfterWake()
+  }
+
+  func refreshAfterWake() {
     displayWake.woke(at: FrameRate.time)
     host?.restartVirtualCapture()
     viewer?.surface.refreshDisplay()

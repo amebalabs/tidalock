@@ -442,13 +442,27 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   @objc func sessionAvailable() {
     if blocked { retryKey() } else { refreshAccess() }
   }
+  private var streamingVirtualDisplay: Bool {
+    guard !waiting, let active, !active.nativeDisplay, active.reverseControl == nil else {
+      return false
+    }
+    return host != nil || viewer != nil
+  }
+
   @objc func wake() {
     discovery.reset()
     if blocked {
       retryKey()
       return
     }
-    if !idle { end(nil) }
+    if streamingVirtualDisplay {
+      Logger().notice("Keeping virtual display session across system wake")
+      // Either wake notification can arrive first. If screens are still
+      // asleep, screenAwake will refresh capture once they return.
+      if displayWake.canConfigure(at: FrameRate.time, sleeping: sleeping) { refreshAfterWake() }
+    } else if !idle {
+      end(nil)
+    }
     recovery.connected()
   }
   func tick() {
@@ -460,9 +474,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     expireReconnectState()
     guard !blocked, !choosing, let role else { return }
     if Date().timeIntervalSince(checkedAt) > 0.75 { refreshAccess() }
+    let wasAvailable = discovery.available
     do { try discovery.poll(role, ready: !configuring && !recovery.paused) } catch {
       discovery.reset()
-      if !idle {
+      // Discovery finds new peers. A bridge address or listener can be
+      // temporarily unavailable while the bound TCP stream is still healthy.
+      if wasAvailable && streamingVirtualDisplay {
+        Logger().notice("Discovery interrupted during virtual sharing, monitoring active socket")
+      }
+      if !idle && !streamingVirtualDisplay {
         end("Thunderbolt disconnected.")
         return
       }
@@ -474,6 +494,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       // TCP keepalives detect a lost cable even when the desktop is still.
       // Discovery packets can be delayed while either app is in the background.
       if host?.stalled == true {
+        Logger().notice("Ending session after missing frame acknowledgements")
         end("The viewer stopped responding.")
         return
       }
@@ -671,6 +692,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     active = nil
     old?.wire.stop()
     let reconnecting = pairing != nil && !recovery.paused
+    if old != nil {
+      Logger().notice(
+        "Session ended, paired retry \(reconnecting, privacy: .public), reason \(message ?? "local stop", privacy: .private)"
+      )
+    }
     if let host {
       host.stop(keepDisplay: reconnecting)
       if reconnecting { displayDeadline = ProcessInfo.processInfo.systemUptime + Self.reconnectGrace }

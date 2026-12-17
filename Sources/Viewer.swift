@@ -194,7 +194,8 @@ final class Viewer: NSObject, NSWindowDelegate {
       UInt8(h & 255), UInt8(scale), UInt8(rate > 0 ? min(120, max(24, rate)) : 60)])
   }
   private var lastMode: Data?
-  var monitor: Any?
+  private var monitor: Any?
+  private var stopped = false
   private(set) var changingMode = false
   private var reportedAway: Bool?
   private var lastReport: TimeInterval = 0
@@ -272,7 +273,13 @@ final class Viewer: NSObject, NSWindowDelegate {
     }
   }
   func stop(keepingWindow: Bool = false) {
-    if let monitor { NSEvent.removeMonitor(monitor) }
+    // The window may already belong to a replacement viewer.
+    guard !stopped else { return }
+    stopped = true
+    if let monitor {
+      self.monitor = nil
+      NSEvent.removeMonitor(monitor)
+    }
     win.delegate = nil
     surface.presenter?.stop()
     win.contentView = nil

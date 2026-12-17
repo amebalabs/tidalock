@@ -61,10 +61,13 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     DispatchQueue.global(qos: .userInteractive).async { self.inputs() }
   }
 
-  private func beginCapture() {
+  private func beginCapture(coalesce: Bool = false) {
     captureTask = Task { @MainActor in
       guard !Task.isCancelled, Controller.shared.host === self else { return }
       do {
+        // Avoid submitting every intermediate mode to WindowServer when
+        // the user clicks through several sizes in quick succession.
+        if coalesce { try await Task.sleep(nanoseconds: 150_000_000) }
         guard let screen = try await self.readyScreen(), !Task.isCancelled else { return }
         try await self.start(screen)
       } catch {
@@ -89,23 +92,27 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     scale = requested
     fellBack = false
-    restartVirtualCapture()
+    stopCapture()
+    beginCapture(coalesce: true)
   }
 
   func checkCapture() {
-    guard recovery.firstFrameOverdue(at: FrameRate.time), !Controller.shared.sleeping else { return }
-    retryCapture("Screen capture produced no frames.")
-  }
-
-  private func retryCapture(_ reason: String) {
-    if !session.nativeDisplay && scale != .standard && recovery.awaitingFirstFrame
-      && !Controller.shared.sleeping
+    guard recovery.frameOverdue(at: FrameRate.time), !Controller.shared.sleeping else { return }
+    // A capture timeout alone says nothing about mode support. Only fall
+    // back if the live display is still in a different mode.
+    if !session.nativeDisplay, scale != .standard, display != 0,
+      CGDisplayIsActive(display) != 0, VirtualScale.current(display) != scale
     {
       scale = .standard
       fellBack = true
       restartVirtualCapture()
       return
     }
+    Logger().notice("Virtual capture timed out waiting for a usable frame")
+    retryCapture("Screen capture produced no frames.")
+  }
+
+  private func retryCapture(_ reason: String) {
     guard !session.nativeDisplay, recovery.retry(at: FrameRate.time) else {
       report(session, reason)
       return
@@ -238,6 +245,19 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
       return
     }
     if status == SCFrameStatus.idle.rawValue { return }
+    if status == SCFrameStatus.blank.rawValue || status == SCFrameStatus.suspended.rawValue {
+      compareAll = true
+      guard !session.nativeDisplay, !firstFrame else { return }
+      firstFrame = true
+      mailbox.resetCapture()
+      DispatchQueue.main.async {
+        guard self.stream === stream else { return }
+        self.control.release(CGDisplayBounds(self.display))
+        self.recovery.interrupted(at: FrameRate.time)
+        Logger().notice("Virtual capture interrupted, frame status \(status, privacy: .public)")
+      }
+      return
+    }
     if status == SCFrameStatus.stopped.rawValue {
       captureStream = nil
       mailbox.resetCapture()

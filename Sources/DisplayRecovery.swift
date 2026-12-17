@@ -20,10 +20,15 @@ struct DisplayRecovery {
   private var awaitingFrame: TimeInterval?
 
   // A new stream may start successfully but never emit a usable frame.
-  // Only watch startup. A static desktop can be silent indefinitely.
+  // A static desktop can also be silent indefinitely after the first frame.
   mutating func starting(at now: TimeInterval) { awaitingFrame = now }
+  // Blank/suspended may be the last callback. Repeated notifications must
+  // not push out the deadline, including during initial stream startup.
+  mutating func interrupted(at now: TimeInterval) {
+    if awaitingFrame == nil { awaitingFrame = now }
+  }
   mutating func receivedFrame() { awaitingFrame = nil }
-  func firstFrameOverdue(at now: TimeInterval) -> Bool {
+  func frameOverdue(at now: TimeInterval) -> Bool {
     guard let awaitingFrame else { return false }
     return now - awaitingFrame >= 4
   }
@@ -38,7 +43,6 @@ struct DisplayRecovery {
 }
 
 extension DisplayRecovery {
-  var awaitingFirstFrame: Bool { awaitingFrame != nil }
   enum Action { case pause, retry, ignore }
 
   static func action(for error: Error, current: Bool) -> Action {

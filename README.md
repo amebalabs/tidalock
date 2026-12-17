@@ -73,7 +73,7 @@ The five sizes are 2048 × 1152, **2560 × 1440 (Default)**, 2880 × 1620, 3200 
 
 The virtual Mac desktop changes its Retina workspace. The viewer continues to receive 5120 × 2880 frames. Default gives a direct pixel match. Other sizes require resampling and may use more resources. This setting only affects Tidalock’s virtual display. It leaves built-in display sharing and viewing Omarchy unchanged.
 
-If the screen sleeps, wake the sharing Mac to resume. You may need to open the lid or unlock the Mac locally. Tidalock waits for macOS to finish reconfiguring displays before restarting capture. If a scaled mode cannot start, it tries Default.
+If the screen sleeps, wake the sharing Mac to resume. You may need to open the lid or unlock the Mac locally. Tidalock waits for macOS to finish reconfiguring displays before restarting capture. A brief interruption to discovery or screen capture can recover without closing the video connection. If the virtual display cannot switch to the selected size, Tidalock tries Default. A blank or suspended capture retries at the current size after four seconds.
 
 ## Build on macOS
 
