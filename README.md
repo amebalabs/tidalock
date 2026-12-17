@@ -69,6 +69,16 @@ When the viewer has keyboard focus and control is enabled, shortcuts such as **�
 
 For shortcuts handled by macOS, choose **Enable Remote System Shortcuts…** from the Tidalock menu bar icon on the viewing Mac and allow Accessibility. With permission, **Send System Shortcuts to Remote Mac** is on by default for each connection. Turn it off in the same menu to keep system shortcuts local. macOS can still reserve some key combinations. View-only sessions keep the keyboard local.
 
+### Switch desktops with the trackpad
+
+While controlling a Mac, open **Remote Desktops** from the Tidalock menu bar icon on the viewing Mac.
+
+1. Choose **Add Desktop in Mission Control…** and click **+** in the Spaces bar on the shared display. These are [regular macOS desktops](https://support.apple.com/guide/mac-help/mh14112/mac).
+2. Check **Swipe Between Remote Desktops** and allow Accessibility on the viewing Mac. The setting starts off and is remembered between sessions.
+3. Focus the viewer and keep the pointer over the remote image. Use your usual three- or four-finger horizontal swipe. Each completed swipe switches one Space on the shared Mac. Hold **⌘** before starting the swipe to switch Spaces on the viewing Mac instead.
+
+Swipe forwarding is experimental. It uses undocumented Dock events and requires the viewing Mac’s **Swipe between full-screen applications** gesture. **Previous Desktop** and **Next Desktop** also work from the menu with forwarding off. The shared Mac needs its standard Mission Control shortcuts enabled (**Control-↑**, **Control-←**, **Control-→**).
+
 ### Adjust the virtual desktop
 
 On the **Secondary Mac**, choose **Tidalock → Virtual Display Settings…** in the app or its menu bar icon. You can also choose **Display Settings…** in the sharing window. Pick a size before connecting or while sharing. Tidalock remembers the selection on that Mac.

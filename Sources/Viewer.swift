@@ -212,6 +212,7 @@ final class Viewer: NSObject, NSWindowDelegate {
   private var stopped = false
   private var hotKeyMode: UnsafeMutableRawPointer?
   var forwardSystemShortcuts = true
+  let desktopSwipes = DesktopSwipeTap()
   private(set) var changingMode = false
   private var reportedAway: Bool?
   private var lastReport: TimeInterval = 0
@@ -252,16 +253,28 @@ final class Viewer: NSObject, NSWindowDelegate {
   }
 
   func updateShortcuts() {
-    guard controlsMac, forwardSystemShortcuts, surface.hasKeyboardFocus, AXIsProcessTrusted() else {
+    guard controlsMac, surface.hasKeyboardFocus, AXIsProcessTrusted() else {
       restoreShortcuts()
       return
     }
-    if hotKeyMode == nil {
+    if UserDefaults.standard.bool(forKey: DesktopSwipe.preference) {
+      desktopSwipes.start(self)
+    } else {
+      desktopSwipes.stop()
+    }
+    if !forwardSystemShortcuts {
+      restoreSystemKeys()
+    } else if hotKeyMode == nil {
       hotKeyMode = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
     }
   }
 
   private func restoreShortcuts() {
+    desktopSwipes.stop()
+    restoreSystemKeys()
+  }
+
+  private func restoreSystemKeys() {
     if let hotKeyMode {
       PopSymbolicHotKeyMode(hotKeyMode)
       self.hotKeyMode = nil

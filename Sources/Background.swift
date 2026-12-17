@@ -25,6 +25,7 @@ extension Controller: NSMenuDelegate {
       add(viewer == nil ? "Open Tidalock" : "Show Remote Desktop", #selector(showApp))
     }
     if let viewer, viewer.controlsMac {
+      addRemoteDesktops(to: menu, viewer: viewer)
       if AXIsProcessTrusted() {
         add("Send System Shortcuts to Remote Mac", #selector(toggleSystemShortcuts))
         menu.items.last?.state = viewer.forwardSystemShortcuts ? .on : .off
