@@ -1,3 +1,28 @@
+## v0.3.0
+
+Choose how much desktop space you see on a shared Mac, switch its Spaces with a trackpad swipe, and use your Omarchy keyboard shortcuts from the Mac viewer.
+
+### Mac-to-Mac display and controls
+
+Thank you to Kirill Chufarov (@kireal) for contributing the display settings, remote shortcuts and gestures, recovery improvements, and [visual guide](https://github.com/amebalabs/tidalock/blob/v0.3.0/README.md#mac-to-mac-display-and-controls) in [PR #1](https://github.com/amebalabs/tidalock/pull/1).
+
+- On the shared Mac, open **Virtual Display Settings** to choose from five Retina sizes while streaming at 5K. You can also make Tidalock the main display while connected.
+- On the viewing Mac, use **Remote Desktops** to open Mission Control or switch Spaces. Turn on **With ⌘ Held** to send Command-swipes to the shared Mac and keep plain swipes local.
+- Click inside the viewer to send shortcuts such as ⌘W to the shared Mac. Accessibility permission enables supported system shortcuts and remote swipes.
+- Tidalock recovers more reliably after sleep, display changes, and stalled connections.
+
+### Mac controlling Omarchy
+
+Enable **Keyboard Passthrough to Omarchy** in the Mac menu to send shortcuts such as ⌘W and ⌘Q to Linux while the viewer has focus. Switch to another app to restore Mac shortcuts.
+
+If Caps Lock is Hyper on your Mac and Super on Omarchy, use **Set Up Karabiner…** with Karabiner-Elements 16 or later. Put the Tidalock rule first in Complex Modifications so Linux can handle the key press and release. The rule reserves F20 while active. Simple Modifications still apply. See the [keyboard setup guide](https://github.com/amebalabs/tidalock/blob/v0.3.0/README.md#use-omarchy-keyboard-shortcuts-from-the-mac).
+
+### Upgrade both computers
+
+- **Mac** — Choose **Check for Updates** in the signed app, run `brew upgrade --cask melonamin/formulae/tidalock`, or [download Tidalock.zip](https://github.com/amebalabs/tidalock/releases/download/v0.3.0/Tidalock.zip). Requires Apple silicon and macOS 14 or later.
+- **Omarchy** — Extract the [v0.3.0 source archive](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.3.0.tar.gz) and run `./linux/desktop/install.sh` from its root.
+
+
 ## v0.2.0
 
 Use your Mac as the only display for a logged-in Omarchy desktop. Connect over Thunderbolt or USB4, then start viewing or controlling Omarchy from the Mac menu.
