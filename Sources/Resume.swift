@@ -5,7 +5,11 @@ extension Controller {
   // self-assigned address. A real cable interruption can exceed a minute.
   static let reconnectGrace: TimeInterval = 120
 
-  @objc func screenAsleep() { sleeping = true }
+  @objc func screenAsleep() {
+    sleeping = true
+    host?.releaseInput()
+    viewer?.resignControl()
+  }
   @objc func screenAwake() {
     guard sleeping else { return }
     sleeping = false
@@ -16,6 +20,7 @@ extension Controller {
     displayWake.woke(at: FrameRate.time)
     host?.restartVirtualCapture()
     viewer?.surface.refreshDisplay()
+    viewer?.updateShortcuts()
   }
 
   func restoreViewerMode() {
@@ -43,7 +48,7 @@ extension Controller {
       !window.isKeyWindow, !scalePanel.isKeyWindow, NSEvent.pressedMouseButtons == 0
     else { return false }
     if let host {
-      return host.control.keys.isEmpty && host.control.buttons.isEmpty
+      return !host.control.hasHeldInput
         && host.viewerActivity.isAway(at: ProcessInfo.processInfo.systemUptime)
     }
     if let viewer {

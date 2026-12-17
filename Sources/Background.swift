@@ -24,6 +24,14 @@ extension Controller: NSMenuDelegate {
     if viewer == nil || role != .secondary {
       add(viewer == nil ? "Open Tidalock" : "Show Remote Desktop", #selector(showApp))
     }
+    if let viewer, viewer.controlsMac {
+      if AXIsProcessTrusted() {
+        add("Send System Shortcuts to Remote Mac", #selector(toggleSystemShortcuts))
+        menu.items.last?.state = viewer.forwardSystemShortcuts ? .on : .off
+      } else {
+        add("Enable Remote System Shortcuts…", #selector(enableSystemShortcuts))
+      }
+    }
     if canScale { add("Virtual Display Settings…", #selector(showScalePanel)) }
     if pairing != nil {
       add(recovery.paused ? "Resume" : "Pause", #selector(togglePause))
@@ -44,6 +52,16 @@ extension Controller: NSMenuDelegate {
     }
     menu.addItem(.separator())
     add("Quit Tidalock", #selector(quit))
+  }
+  @objc func toggleSystemShortcuts() {
+    guard let viewer, viewer.controlsMac else { return }
+    viewer.forwardSystemShortcuts.toggle()
+    viewer.updateShortcuts()
+  }
+  @objc func enableSystemShortcuts() {
+    guard viewer?.controlsMac == true else { return }
+    _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    viewer?.updateShortcuts()
   }
   @objc func showSharingSetup() {
     NSApp.activate(ignoringOtherApps: true)

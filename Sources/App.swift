@@ -90,6 +90,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var updates: Updates?
   var relaunch = RelaunchState.consume()
   var sleeping = false
+  var sessionInactive = false
   var displayWake = DisplayWake()
   var reconnectWindow: NSWindow?
   var reconnectDeadline: TimeInterval?
@@ -177,6 +178,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(screenAwake), name: NSWorkspace.screensDidWakeNotification,
       object: nil)
+    NSWorkspace.shared.notificationCenter.addObserver(
+      self, selector: #selector(sessionInactiveNow),
+      name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(sessionAvailable),
       name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
@@ -419,7 +423,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       if configuring && pairing != nil { window.makeKeyAndOrderFront(nil) }
     }
   }
-  func applicationDidBecomeActive(_ note: Notification) { refreshAccess() }
+  func applicationDidBecomeActive(_ note: Notification) {
+    refreshAccess()
+    viewer?.updateShortcuts()
+  }
+  func applicationWillResignActive(_ note: Notification) { viewer?.resignControl() }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
     relaunch = nil
@@ -439,7 +447,17 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     return false
   }
+  func applicationDidChangeScreenParameters(_ notification: Notification) {
+    host?.displayLayoutChanged()
+  }
+  @objc func sessionInactiveNow() {
+    sessionInactive = true
+    host?.releaseInput()
+    viewer?.resignControl()
+  }
   @objc func sessionAvailable() {
+    sessionInactive = false
+    viewer?.updateShortcuts()
     if blocked { retryKey() } else { refreshAccess() }
   }
   private var streamingVirtualDisplay: Bool {
@@ -698,8 +716,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       )
     }
     if let host {
-      host.stop(keepDisplay: reconnecting)
-      if reconnecting { displayDeadline = ProcessInfo.processInfo.systemUptime + Self.reconnectGrace }
+      if host.stop(keepDisplay: reconnecting) {
+        displayDeadline = ProcessInfo.processInfo.systemUptime + Self.reconnectGrace
+      }
     }
     host = nil
     scalePanel.close()

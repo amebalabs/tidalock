@@ -63,6 +63,12 @@ Install Tidalock on both Macs. Choose **Main Mac** on the viewing computer and *
 
 The Main Mac displays a virtual 5K desktop from the Secondary Mac. Paired Macs reconnect automatically. Use **Pause** to suspend sharing.
 
+### Send shortcuts to the shared Mac
+
+When the viewer has keyboard focus and control is enabled, shortcuts such as **⌘W**, **⌘Q** and **⌃⌘F** go to the shared Mac. Click outside the viewer to return keyboard control to the viewing Mac. In full screen, move the pointer to the top edge to reveal the menu bar or use the Dock to switch apps. To close the viewer locally, use **Window → Close** or the red window button. Use **Tidalock → Quit Tidalock** to quit locally.
+
+For shortcuts handled by macOS, choose **Enable Remote System Shortcuts…** from the Tidalock menu bar icon on the viewing Mac and allow Accessibility. With permission, **Send System Shortcuts to Remote Mac** is on by default for each connection. Turn it off in the same menu to keep system shortcuts local. macOS can still reserve some key combinations. View-only sessions keep the keyboard local.
+
 ### Adjust the virtual desktop
 
 On the **Secondary Mac**, choose **Tidalock → Virtual Display Settings…** in the app or its menu bar icon. You can also choose **Display Settings…** in the sharing window. Pick a size before connecting or while sharing. Tidalock remembers the selection on that Mac.
@@ -72,6 +78,8 @@ On the **Secondary Mac**, choose **Tidalock → Virtual Display Settings…** in
 Turn on **Use Tidalock as main display** to make the shared desktop the Secondary Mac’s primary display while connected. The Mac roles stay the same. Turning it off or ending sharing restores the previous main display if it’s still available. This option is off by default. It leaves mirrored arrangements alone.
 
 The five sizes are 2048 × 1152, **2560 × 1440 (Default)**, 2880 × 1620, 3200 × 1800 and 3840 × 2160. Hover over a size to see its dimensions.
+
+Tidalock reapplies the chosen size when a display is connected or removed. Use the Tidalock picker to change this size. A manual main-display change in System Settings takes precedence for the rest of the session.
 
 The virtual Mac desktop changes its Retina workspace. The viewer continues to receive 5120 × 2880 frames. Default gives a direct pixel match. Other sizes require resampling and may use more resources. This setting only affects Tidalock’s virtual display. It leaves built-in display sharing and viewing Omarchy unchanged.
 

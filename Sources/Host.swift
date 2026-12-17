@@ -18,6 +18,7 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
   private var recovery = DisplayRecovery()
   private var scale = VirtualScale.preference()
   private var mainDisplay = MainDisplay()
+  private var layout = DisplayLayout()
   private(set) var mainDisplayFailed = false
   private var fellBack = false
   private var pixelWidth = width
@@ -98,12 +99,32 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     beginCapture(coalesce: true)
   }
 
+  func displayLayoutChanged() {
+    if !session.nativeDisplay { layout.changed(at: FrameRate.time) }
+  }
+
   func checkCapture() {
-    guard recovery.frameOverdue(at: FrameRate.time), !Controller.shared.sleeping else { return }
+    let now = FrameRate.time
+    guard !session.nativeDisplay, !Controller.shared.sleeping else { return }
+    if stream != nil, layout.needsCheck(at: now), let screens = DisplayLayout.active() {
+      let missing = !screens.contains(display)
+      let changed = layout.topologyChanged(screens)
+      let current = CGMainDisplayID()
+      if !missing && !changed { mainDisplay.observe(virtual: display, current: current) }
+      let restoreMain = changed && mainDisplay.wantsMain && current != display
+        && UserDefaults.standard.bool(forKey: MainDisplay.key)
+      if missing || (CGDisplayIsInMirrorSet(display) == 0
+        && (VirtualScale.current(display) != scale || restoreMain))
+      {
+        restartVirtualCapture()
+        return
+      }
+      layout.record(screens)
+    }
+    guard recovery.frameOverdue(at: now) else { return }
     // A capture timeout alone says nothing about mode support. Only fall
     // back if the live display is still in a different mode.
-    if !session.nativeDisplay, scale != .standard, display != 0,
-      CGDisplayIsActive(display) != 0, VirtualScale.current(display) != scale
+    if scale != .standard, let current = VirtualScale.current(display), current != scale
     {
       scale = .standard
       fellBack = true
@@ -115,6 +136,8 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
   }
 
   private func retryCapture(_ reason: String) {
+    // screenAwake starts a fresh stream when the display becomes available.
+    if !session.nativeDisplay && Controller.shared.sleeping { return }
     guard !session.nativeDisplay, recovery.retry(at: FrameRate.time) else {
       report(session, reason)
       return
@@ -188,8 +211,11 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
           // WindowServer can report an active display before it accepts
           // origin changes. Wait for the selected mode, then retry briefly.
           let enabled = UserDefaults.standard.bool(forKey: MainDisplay.key)
+          let screens = DisplayLayout.active()
+          let changed = screens.map(layout.topologyChanged) ?? false
+          let before = CGMainDisplayID()
           mainDisplayFailed = !mainDisplay.update(
-            enabled: enabled, virtual: display, current: CGMainDisplayID(),
+            enabled: enabled, virtual: display, current: before, topologyChanged: changed,
             activate: MainDisplay.activate)
           if mainDisplayFailed {
             arrangementAttempts += 1
@@ -199,6 +225,14 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
             }
             // A mirrored or unavailable layout must not prevent streaming.
             Logger().notice("Could not change the main display")
+          }
+          if let screens { layout.record(screens) }
+          if CGMainDisplayID() != before {
+            // WindowServer can refresh both mode and coordinates on a main
+            // display switch. Fetch a fresh SCDisplay after it settles.
+            transition = ScaleTransition(scale)
+            try await Task.sleep(nanoseconds: 100_000_000)
+            continue
           }
           return screen
         }
@@ -256,28 +290,12 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     _ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType
   ) {
     guard stream === captureStream else { return }
-    guard
-      let arr = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
-        as? [[SCStreamFrameInfo: Any]], let a = arr.first, let status = a[.status] as? Int
-    else {
-      compareAll = true
-      return
-    }
-    if status == SCFrameStatus.idle.rawValue { return }
-    if status == SCFrameStatus.blank.rawValue || status == SCFrameStatus.suspended.rawValue {
-      compareAll = true
-      guard !session.nativeDisplay, !firstFrame else { return }
-      firstFrame = true
-      mailbox.resetCapture()
-      DispatchQueue.main.async {
-        guard self.stream === stream else { return }
-        self.control.release(CGDisplayBounds(self.display))
-        self.recovery.interrupted(at: FrameRate.time)
-        Logger().notice("Virtual capture interrupted, frame status \(status, privacy: .public)")
-      }
-      return
-    }
-    if status == SCFrameStatus.stopped.rawValue {
+    let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
+      as? [[SCStreamFrameInfo: Any]]
+    let a = attachments?.first ?? [:]
+    let status = (a[.status] as? Int).flatMap(SCFrameStatus.init(rawValue:))
+    if status == .idle { return }
+    if status == .stopped {
       captureStream = nil
       mailbox.resetCapture()
       // Let the delegate distinguish an intentional stop from an interruption.
@@ -287,11 +305,23 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
       }
       return
     }
-    guard status == SCFrameStatus.complete.rawValue, let b = sample.imageBuffer,
+    if status == .started { compareAll = true }
+    guard status == .complete || status == .started, sample.isValid, let b = sample.imageBuffer,
       CVPixelBufferGetWidth(b) == pixelWidth, CVPixelBufferGetHeight(b) == pixelHeight,
       CVPixelBufferGetPixelFormatType(b) == kCVPixelFormatType_32BGRA
     else {
+      // Blank, suspended and malformed samples can all be the last
+      // callback. Stop accepting input until a usable frame is delivered.
       compareAll = true
+      guard !session.nativeDisplay, !firstFrame else { return }
+      firstFrame = true
+      mailbox.resetCapture()
+      DispatchQueue.main.async {
+        guard self.stream === stream else { return }
+        self.releaseInput()
+        self.recovery.interrupted(at: FrameRate.time)
+        Logger().notice("Virtual capture interrupted, frame status \(status?.rawValue ?? -1, privacy: .public)")
+      }
       return
     }
 
@@ -374,6 +404,7 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     transmitRate.mark(size: packet.count, started: start)
   }
   func inputs() {
+    let decoder = JSONDecoder()
     do {
       while true {
         let packet = try session.receive(limit: 2048)
@@ -392,11 +423,12 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
           continue
         }
         guard controlEnabled else { continue }
-        let m = try JSONDecoder().decode(Input.self, from: packet)
+        let m = try decoder.decode(Input.self, from: packet)
         guard m.valid else { throw Fault.invalid }
         DispatchQueue.main.sync {
           guard Controller.shared.active === self.session, self.stream != nil,
-            !Controller.shared.sleeping, self.mailbox.readyForInput, AXIsProcessTrusted(),
+            !Controller.shared.sleeping, !Controller.shared.sessionInactive,
+            self.mailbox.readyForInput, AXIsProcessTrusted(),
             CGDisplayIsActive(self.display) != 0
           else { return }
           self.control.apply(m, to: CGDisplayBounds(self.display))
@@ -404,28 +436,32 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
       }
     } catch { report(self.session, error.localizedDescription) }
   }
+  func releaseInput() {
+    if display != 0 { control.release(CGDisplayBounds(display)) }
+  }
+
   private func stopCapture() {
     captureTask?.cancel()
     captureTask = nil
     recovery.receivedFrame()
-    if display != 0 { control.release(CGDisplayBounds(display)) }
+    releaseInput()
     captureQueue.sync { captureStream = nil }
     mailbox.resetCapture()
     let old = stream
     stream = nil
     old?.stopCapture(completionHandler: nil)
   }
-  func stop(keepDisplay: Bool = false) {
+  @discardableResult func stop(keepDisplay: Bool = false) -> Bool {
     mailbox.stop()
     session.wire.stop()
     stopCapture()
     // The virtual screen may stay alive for two minutes after disconnect.
     // Return the menu bar immediately while that screen is unreachable.
-    if !session.nativeDisplay, display != 0 {
-      _ = mainDisplay.update(
-        enabled: false, virtual: display, current: CGMainDisplayID(), activate: MainDisplay.activate)
-    }
-    if !keepDisplay { releaseDisplay() }
+    let restored = session.nativeDisplay || display == 0
+      || mainDisplay.restore(virtual: display, current: CGMainDisplayID())
+    let retain = keepDisplay && restored && !session.nativeDisplay
+    if !retain { releaseDisplay() }
+    return retain
   }
 }
 

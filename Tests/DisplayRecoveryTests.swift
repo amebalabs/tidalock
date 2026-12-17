@@ -19,6 +19,22 @@ func testDisplayRecovery() throws {
   precondition(wake.canConfigure(at: 100.5, sleeping: false))
   precondition(!wake.canConfigure(at: 101, sleeping: true))
 
+  // A burst of self-generated layout notifications only needs one check.
+  var layout = DisplayLayout()
+  precondition(!layout.topologyChanged([1, 2]))
+  layout.record([1, 2])
+  layout.changed(at: 0)
+  layout.changed(at: 0.25)
+  precondition(!layout.needsCheck(at: 0.5))
+  precondition(layout.needsCheck(at: 0.75))
+  precondition(!layout.needsCheck(at: 1))
+  precondition(!layout.topologyChanged([2, 1]))
+  precondition(layout.topologyChanged([1, 2, 3]))
+  layout.record([1, 2, 3])
+  precondition(layout.topologyChanged([1, 2]))
+  precondition(!layout.needsCheck(at: 900))
+  print("PASS display change coalescing, idle screens and hotplug detection")
+
   var recovery = DisplayRecovery()
   precondition(!recovery.frameOverdue(at: 102))
   recovery.starting(at: 102)

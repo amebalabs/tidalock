@@ -176,6 +176,7 @@ func streamingTests() throws {
   }
   print(
     "PASS authenticated refresh negotiation, 0.2 fallback, chunk boundaries, acknowledgements and mid-frame disconnects")
+  try transportStallTests()
 }
 
 func tileTests() throws {

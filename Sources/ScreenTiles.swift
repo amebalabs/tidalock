@@ -86,6 +86,13 @@ final class TileDecoder {
     stale = Array(repeating: Array(repeating: UInt64.max, count: extent.rows), count: buffers.count)
   }
 
+  // A Motion header without any records reuses the entire previous image.
+  // No offset is applied unless a record requests a copy. A new extent
+  // always needs its own complete first frame.
+  func canReuseImage(for packet: Data) -> Bool {
+    previous != nil && packet.count == 4
+  }
+
   func decode(_ packet: Data, into slot: Int) throws {
     guard buffers.indices.contains(slot), slot != previous else { throw Fault.invalid }
     let reference = previous.flatMap { buffers[$0].baseAddress }
@@ -104,6 +111,33 @@ final class TileDecoder {
       }
     }
     previous = slot
+  }
+}
+
+// Protected by the presenter's lock. A Metal error and a dropped drawable
+// can both refer to the same draw. Only the latest attempt may request a
+// retry, and new frames or layout changes always take priority.
+struct PresentationSchedule {
+  private var scheduled = false
+  private var attempt: UInt64 = 0
+  private var retries = 0
+
+  mutating func enqueue(retry: UInt64? = nil) -> Bool {
+    if let retry {
+      guard !scheduled, retry == attempt, retries < 3 else { return false }
+      retries += 1
+    } else {
+      retries = 0
+      guard !scheduled else { return false }
+    }
+    scheduled = true
+    return true
+  }
+
+  mutating func begin() -> UInt64 {
+    scheduled = false
+    attempt &+= 1
+    return attempt
   }
 }
 
