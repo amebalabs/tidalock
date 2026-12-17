@@ -2,6 +2,8 @@
 
 Connect two Macs, use your Mac from Omarchy, or bring Omarchy into a Mac window over a direct Thunderbolt or USB4 connection. For Mac–Omarchy sessions, switch direction from either menu bar. Video and input stay on the cable.
 
+Using two Macs? See [Mac-to-Mac display and controls](#mac-to-mac-display-and-controls).
+
 | From the Omarchy menu | Result |
 | --- | --- |
 | **Built-in display** | Work in the MacBook’s existing Spaces. |
@@ -63,33 +65,41 @@ Install Tidalock on both Macs. Choose **Main Mac** on the viewing computer and *
 
 The Main Mac displays a virtual 5K desktop from the Secondary Mac. Paired Macs reconnect automatically. Use **Pause** to suspend sharing.
 
-### Send shortcuts to the shared Mac
+## Mac-to-Mac display and controls
 
-Click the remote image to send shortcuts like **⌘W** and **⌘Q** to the shared Mac. Click outside to return control to the viewing Mac. In full screen, move the pointer to the top edge to reveal the local menu bar. Use **Window → Close** or **Tidalock → Quit Tidalock** to close the viewer locally.
+### On the shared Mac (Secondary Mac)
 
-For system shortcuts, choose **Allow Accessibility on This Mac…** from the viewer’s Tidalock menu bar icon. With permission, **Send System Shortcuts to Remote Mac** starts on for each connection. You can turn it off there. macOS reserves some combinations. View-only sessions keep input local.
+Open **Tidalock → Virtual Display Settings…** and choose one of five Retina sizes, from **Larger Text** to **More Space**. The stream stays at 5K. Turn on **Use Tidalock as main display** to make the virtual desktop primary while connected. Tidalock restores the previous main display on disconnect when available.
 
-### Switch desktops with the trackpad
+<img src="docs/virtual-scaling.gif" width="526" alt="The five Retina sizes change the desktop workspace while the main display option stays on">
 
-On the viewing Mac, open **Remote Desktops** beside **Window** or under the Tidalock menu bar icon. Choose **Mission Control** and click **+** on the shared screen to [add a desktop](https://support.apple.com/guide/mac-help/mh14112/mac). The menu commands also work with swipe forwarding off.
+### On the viewing Mac (Main Mac)
 
-<img src="docs/remote-desktops.png" width="268" alt="Remote Desktops menu set to forward swipes while Command is held">
+Click inside the viewer to send shortcuts like **⌘W** to the shared Mac. Open **Remote Desktops → Mission Control** and click **+** to add a desktop.
 
-Under **Send Swipes to Remote Mac**, choose **Never** (default), **With ⌘ Held**, or **Without ⌘ Held**. Allow Accessibility on the viewer. Keep the pointer over the focused remote image and hold or release ⌘ before starting the swipe. Swipe sideways for adjacent desktops, up for Mission Control, or down for App Exposé.
+<img src="docs/remote-desktops.png" width="268" alt="Remote Desktops menu set to send swipes while Command is held">
 
-Swipe forwarding uses undocumented macOS events. Enable the corresponding gestures in **Trackpad → More Gestures**. If the shared Mac uses F12 for Mission Control or Control-Option-←/→ for Spaces, select those overrides under **Shared Mac Shortcuts**. Otherwise Tidalock sends Control-arrow shortcuts.
+Under **Send Swipes to Remote Mac**, choose **With ⌘ Held** and allow Accessibility. Keep the pointer over the viewer and hold ⌘ before swiping.
 
-### Adjust the virtual desktop
+| Gesture | On the shared Mac |
+| --- | --- |
+| ⌘ + swipe left or right | Switch desktops |
+| ⌘ + swipe up | Open Mission Control |
+| ⌘ + swipe down | Show the current app’s windows |
 
-On the **Secondary Mac**, open **Tidalock → Virtual Display Settings…** or **Display Settings…** in the sharing window. Choose a size before or during sharing. Hover over a size to see its dimensions.
+Plain swipes stay local. Choose **Without ⌘ Held** to reverse this, or **Never** (default) to keep all swipes local.
 
-<img src="docs/virtual-scaling.gif" width="526" alt="Switching between five Retina workspace sizes with the main display option enabled">
+<details>
+<summary>Shortcut, gesture and display tips</summary>
 
-**Use Tidalock as main display** makes the virtual display primary while connected. On disconnect, Tidalock restores the previous primary display when available. Manual changes in System Settings take precedence for the session. Mirrored layouts stay unchanged.
+- In full screen, move the pointer to the top edge to reveal the viewer’s menu bar. Use **Window → Close** to close the viewer locally. View-only sessions keep input local.
+- The viewing Mac needs Accessibility for system shortcuts and remote swipes. Toggle **Send System Shortcuts to Remote Mac** from the Tidalock menu bar icon. macOS reserves some shortcuts.
+- Enable the gestures in **Trackpad → More Gestures**. Swipe forwarding uses undocumented macOS events. The menu commands work even with swipes off.
+- Tidalock sends Control-arrow shortcuts by default. If the shared Mac uses F12 for Mission Control or Control-Option-←/→ for Spaces, choose those options under **Remote Desktops → Shared Mac Shortcuts**.
+- Tidalock remembers the display settings. **Default** (2560 × 1440) gives a direct pixel match. Other sizes require resampling. If a size is unavailable, Tidalock tries Default. Manual display changes take precedence for the session. Mirrored layouts stay unchanged.
+- After sleep, wake or unlock the shared Mac. Tidalock waits for the displays to settle and retries interrupted capture.
 
-Tidalock remembers both settings. The five sizes range from 2048 × 1152 to 3840 × 2160. The stream stays at 5120 × 2880. **Default** (2560 × 1440) gives a direct pixel match. Other sizes require resampling. If a size is unavailable, Tidalock tries Default.
-
-After sleep, wake or unlock the sharing Mac. Tidalock waits for display changes to settle and retries interrupted capture. A brief discovery outage can leave a healthy connection running.
+</details>
 
 ## Build on macOS
 
