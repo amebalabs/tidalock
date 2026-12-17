@@ -1,21 +1,27 @@
 import AppKit
 
 // Installed on the main run loop only for a focused, controlling Mac viewer.
-// The mask excludes keyboard events, ordinary scrolls, clicks and raw touches.
+// Only Dock controls and companion gestures, never keys, clicks or scrolling.
 final class DesktopSwipeTap {
   private var port: CFMachPort?
   private var source: CFRunLoopSource?
   private weak var viewer: Viewer?
   private var swipe = DesktopSwipe()
   private(set) var unavailable = false
+  private(set) var lastAction: RemoteDesktopAction?
+  var running: Bool {
+    guard let port else { return false }
+    return CFMachPortIsValid(port) && CGEvent.tapIsEnabled(tap: port)
+  }
 
   func start(_ viewer: Viewer) {
-    guard port == nil else { return }
+    guard !running else { return }
+    stop()
     self.viewer = viewer
     unavailable = true
     guard let tap = CGEvent.tapCreate(
       tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-      eventsOfInterest: CGEventMask(1) << DesktopSwipe.eventType,
+      eventsOfInterest: DesktopSwipe.mask,
       callback: { _, type, event, context in
         guard let context else { return Unmanaged.passUnretained(event) }
         let owner = Unmanaged<DesktopSwipeTap>.fromOpaque(context).takeUnretainedValue()
@@ -30,29 +36,28 @@ final class DesktopSwipeTap {
     self.source = source
     CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
     CGEvent.tapEnable(tap: tap, enable: true)
-    unavailable = false
+    unavailable = !running
   }
 
   private func consume(_ type: CGEventType, _ event: CGEvent) -> Bool {
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
       swipe = DesktopSwipe()
-      if let port, viewer?.surface.hasKeyboardFocus == true {
+      if let port, viewer?.surface.hasKeyboardFocus == true, AXIsProcessTrusted() {
         CGEvent.tapEnable(tap: port, enable: true)
       }
+      unavailable = !running
       return false
     }
-    guard let viewer, viewer.controlsMac, viewer.surface.hasKeyboardFocus else { return false }
-    let surface = viewer.surface
-    let pointer = surface.convert(viewer.win.mouseLocationOutsideOfEventStream, from: nil)
-    let eligible = surface.buttons.isEmpty && surface.imageRect.contains(pointer)
+    guard let viewer else { return false }
     switch swipe.route(
-      event, eligible: eligible,
+      event, eligible: viewer.acceptsDesktopSwipe,
       commandHeld: CGEventSource.flagsState(.combinedSessionState).contains(.maskCommand)
     ) {
     case .local: return false
     case .consume: return true
     case .send(let action):
       viewer.sendDesktopAction(action)
+      lastAction = action
       return true
     }
   }
@@ -69,6 +74,14 @@ final class DesktopSwipeTap {
 }
 
 extension Viewer {
+  var acceptsDesktopSwipe: Bool {
+    let app = Controller.shared
+    guard controlsMac, app.viewer === self, app.active === surface.session,
+      surface.hasKeyboardFocus, surface.buttons.isEmpty else { return false }
+    let point = surface.convert(win.mouseLocationOutsideOfEventStream, from: nil)
+    return surface.imageRect.contains(point)
+  }
+
   func sendDesktopAction(_ action: RemoteDesktopAction) {
     let app = Controller.shared
     guard controlsMac, app.viewer === self, app.active === surface.session, !app.waiting,
@@ -80,10 +93,21 @@ extension Viewer {
 }
 
 extension Controller {
+  func installRemoteDesktops(in bar: NSMenu) {
+    remoteDesktopsMenu.delegate = self
+    remoteDesktopsItem.submenu = remoteDesktopsMenu
+    remoteDesktopsItem.isHidden = viewer?.controlsMac != true
+    bar.addItem(remoteDesktopsItem)
+  }
+
   func addRemoteDesktops(to menu: NSMenu, viewer: Viewer) {
     let root = menu.addItem(withTitle: "Remote Desktops", action: nil, keyEquivalent: "")
     let controls = NSMenu(title: root.title)
     root.submenu = controls
+    populateRemoteDesktops(controls, viewer: viewer)
+  }
+
+  func populateRemoteDesktops(_ controls: NSMenu, viewer: Viewer) {
     func item(_ label: String, _ action: Selector) -> NSMenuItem {
       let entry = controls.addItem(withTitle: label, action: action, keyEquivalent: "")
       entry.target = self
@@ -92,10 +116,29 @@ extension Controller {
     let toggle = item("Swipe Between Remote Desktops", #selector(toggleDesktopSwipes))
     let enabled = UserDefaults.standard.bool(forKey: DesktopSwipe.preference)
     toggle.state = enabled ? .on : .off
-    let hint = enabled && (!AXIsProcessTrusted() || viewer.desktopSwipes.unavailable)
-      ? "Allow Accessibility on this Mac to use swipes"
-      : "Hold ⌘ while swiping to switch on this Mac"
-    controls.addItem(withTitle: hint, action: nil, keyEquivalent: "")
+    func hint(_ label: String) {
+      controls.addItem(withTitle: label, action: nil, keyEquivalent: "")
+    }
+    if enabled {
+      if !AXIsProcessTrusted() {
+        _ = item("Allow Accessibility on This Mac…", #selector(enableSystemShortcuts))
+      } else if viewer.desktopSwipes.unavailable {
+        hint("Swipes unavailable. Click the viewer to retry.")
+      } else if !viewer.desktopSwipes.running {
+        hint("Click the remote desktop to activate swipes")
+      } else {
+        hint("Listening for swipes · Hold ⌘ for this Mac")
+      }
+      switch viewer.desktopSwipes.lastAction {
+      case .missionControl: hint("Last swipe sent to Mission Control")
+      case .appExpose: hint("Last swipe sent to App Exposé")
+      case .previous: hint("Last swipe sent to Previous Desktop")
+      case .next: hint("Last swipe sent to Next Desktop")
+      case nil: break
+      }
+    } else {
+      hint("Swipes stay on this Mac")
+    }
     controls.addItem(.separator())
     for (title, action): (String, RemoteDesktopAction) in [
       ("Add Desktop in Mission Control…", .missionControl),
@@ -109,8 +152,12 @@ extension Controller {
     guard let viewer, viewer.controlsMac else { return }
     let enabled = !UserDefaults.standard.bool(forKey: DesktopSwipe.preference)
     UserDefaults.standard.set(enabled, forKey: DesktopSwipe.preference)
-    if enabled && !AXIsProcessTrusted() {
-      _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    if enabled {
+      showApp()
+      if !AXIsProcessTrusted() {
+        enableSystemShortcuts()
+        return
+      }
     }
     viewer.updateShortcuts()
   }

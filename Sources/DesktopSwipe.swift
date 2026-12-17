@@ -4,7 +4,7 @@ import Foundation
 // Use the same Control + arrow shortcuts that macOS exposes for Spaces.
 // Existing Mac hosts can receive them without negotiating a new packet type.
 enum RemoteDesktopAction: Int {
-  case previous = 123, next = 124, missionControl = 126
+  case previous = 123, next = 124, appExpose = 125, missionControl = 126
 
   var inputs: [Input] {
     let control = CGEventFlags.maskControl.rawValue
@@ -18,57 +18,79 @@ enum RemoteDesktopAction: Int {
   }
 }
 
-// macOS delivers native Spaces gestures to the Dock, before an NSView
-// receives swipes. These fields are undocumented. Only accept the known
-// horizontal Dock swipe layout. Leave all other gestures with macOS.
-// Field references: github.com/julienR2/spaceflick and github.com/oomol-lab/dockswipe
+// Native Spaces gestures go to the Dock before an NSView receives swipes.
+// Undocumented field references: github.com/julienR2/spaceflick,
+// github.com/oomol-lab/dockswipe and github.com/joshuarli/iss.
 struct DesktopSwipe {
   static let preference = "forwardDesktopSwipes"
-  static let eventType: UInt32 = 30
+  static let gesture: UInt32 = 29
+  static let dock: UInt32 = 30
+  static let mask = (CGEventMask(1) << gesture) | (CGEventMask(1) << dock)
 
   enum Decision: Equatable {
     case local, consume, send(RemoteDesktopAction)
   }
   private enum Phase: Int64 { case began = 1, changed = 2, ended = 4, cancelled = 8 }
-  private enum Owner { case local, remote, cancelled }
-  private var owner = Owner.local
+  private enum Axis: Int64 {
+    case horizontal = 1, vertical = 2
+    func action(_ distance: Double) -> RemoteDesktopAction {
+      switch self {
+      case .horizontal: return distance > 0 ? .next : .previous
+      case .vertical: return distance > 0 ? .missionControl : .appExpose
+      }
+    }
+  }
+  private var captured: Axis?
+  private var cancelled = false
   private var progress = 0.0
+  private var lastDockTime: CGEventTimestamp = 0
 
   mutating func route(
-    _ event: CGEvent, eligible: Bool, commandHeld: @autoclosure () -> Bool
+    _ event: CGEvent, eligible: @autoclosure () -> Bool, commandHeld: @autoclosure () -> Bool
   ) -> Decision {
-    guard event.type.rawValue == Self.eventType,
-      event.getIntegerValueField(CGEventField(rawValue: 110)!) == 23,
-      event.getIntegerValueField(CGEventField(rawValue: 123)!) == 1,
+    let subtype = event.getIntegerValueField(CGEventField(rawValue: 110)!)
+    if event.type.rawValue == Self.gesture {
+      // Only swallow empty companion markers in an owned swipe. Keep
+      // unrelated gestures local even if macOS dropped the last end event.
+      guard captured != nil, subtype == 0, event.timestamp >= lastDockTime,
+        event.timestamp - lastDockTime < 250_000_000 else { return .local }
+      return .consume
+    }
+    guard event.type.rawValue == Self.dock, subtype == 23,
+      let axis = Axis(rawValue: event.getIntegerValueField(CGEventField(rawValue: 123)!)),
       let phase = Phase(rawValue: event.getIntegerValueField(CGEventField(rawValue: 132)!))
     else { return .local }
 
     if phase == .began {
       // Ownership stays fixed until lift, even if Command changes mid-swipe.
-      owner = eligible && !event.flags.contains(.maskCommand) && !commandHeld() ? .remote : .local
+      captured = nil
+      guard eligible(), !event.flags.contains(.maskCommand), !commandHeld() else { return .local }
+      captured = axis
+      cancelled = false
       progress = 0
     }
-    guard owner != .local else { return .local }
+    guard captured == axis else { return .local }
+    lastDockTime = event.timestamp
     // Once the Dock missed the start, never pass it a partial gesture.
-    if !eligible { owner = .cancelled }
-    if phase == .cancelled || owner == .cancelled {
-      if phase == .ended || phase == .cancelled { owner = .local }
+    if phase != .began && !eligible() { cancelled = true }
+    if phase == .cancelled || cancelled {
+      if phase == .ended || phase == .cancelled { captured = nil }
       return .consume
     }
     let distance = event.getDoubleValueField(CGEventField(rawValue: 124)!)
     if distance.isFinite && (phase != .ended || distance != 0) { progress = distance }
     guard phase == .ended else { return .consume }
-    owner = .local
+    captured = nil
 
     // Accept a deliberate flick or a slow sweep. Ignore a short peek and
     // gestures that reverse toward the original desktop before release.
-    let speed = event.getDoubleValueField(CGEventField(rawValue: 129)!)
+    let speed = event.getDoubleValueField(CGEventField(rawValue: axis == .horizontal ? 129 : 130)!)
     guard speed.isFinite else { return .consume }
     if abs(speed) >= 0.12 {
       if abs(progress) >= 0.1 && speed.sign != progress.sign { return .consume }
-      return .send(speed > 0 ? .next : .previous)
+      return .send(axis.action(speed))
     }
     guard abs(progress) >= 0.35 else { return .consume }
-    return .send(progress > 0 ? .next : .previous)
+    return .send(axis.action(progress))
   }
 }

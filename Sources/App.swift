@@ -75,7 +75,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       input: screen && !viewOnly && AXIsProcessTrusted())
   }
   var active: Session?
-  var viewer: Viewer?
+  let remoteDesktopsMenu = NSMenu(title: "Remote Desktops")
+  let remoteDesktopsItem = NSMenuItem()
+  var viewer: Viewer? {
+    didSet { remoteDesktopsItem.isHidden = viewer?.controlsMac != true }
+  }
   var host: Host?
   var generation = 0
   var idle = true
@@ -138,6 +142,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     ).keyEquivalentModifierMask = [.command, .control]
     view.addItem(
       withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+    installRemoteDesktops(in: bar)
     NSApp.mainMenu = bar
     window.title = "Tidalock"
     window.isRestorable = false

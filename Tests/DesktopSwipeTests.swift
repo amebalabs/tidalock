@@ -14,7 +14,7 @@ func testDesktopSwipes() throws {
     event.setIntegerValueField(CGEventField(rawValue: 110)!, value: subtype)
     event.setIntegerValueField(CGEventField(rawValue: 123)!, value: axis)
     event.setDoubleValueField(CGEventField(rawValue: 124)!, value: x)
-    event.setDoubleValueField(CGEventField(rawValue: 129)!, value: v)
+    event.setDoubleValueField(CGEventField(rawValue: axis == 2 ? 130 : 129)!, value: v)
     event.setIntegerValueField(CGEventField(rawValue: 132)!, value: phase)
     return event
   }
@@ -23,7 +23,38 @@ func testDesktopSwipes() throws {
   func route(_ event: CGEvent, eligible: Bool = true, command: Bool = false) -> DesktopSwipe.Decision {
     swipe.route(event, eligible: eligible, commandHeld: command)
   }
-  precondition(route(sample(1, axis: 2)) == .local)
+  func companion(_ start: CGEvent, subtype: Int64 = 0, delay: UInt64 = 1_000_000) -> CGEvent {
+    let event = CGEvent(source: nil)!
+    event.type = CGEventType(rawValue: 29)!
+    event.timestamp = start.timestamp + delay
+    event.setIntegerValueField(CGEventField(rawValue: 110)!, value: subtype)
+    return event
+  }
+  let up = sample(1, axis: 2)
+  precondition(DesktopSwipe.mask == (1 << 29) | (1 << 30))
+  precondition(route(companion(up)) == .local)
+  precondition(route(up) == .consume)
+  precondition(route(companion(up)) == .consume)
+  precondition(route(companion(up, subtype: 19)) == .local)
+  precondition(route(companion(up, delay: 500_000_000)) == .local)
+  precondition(route(sample(4, v: 1)) == .local)
+  precondition(route(sample(4, v: 1, axis: 2)) == .send(.missionControl))
+  precondition(route(companion(up)) == .local)
+  precondition(route(up, command: true) == .local)
+  precondition(route(companion(up)) == .local)
+  precondition(route(sample(4, v: 1, axis: 2)) == .local)
+  precondition(route(up) == .consume)
+  precondition(route(sample(2, x: 0.5, axis: 2)) == .consume)
+  precondition(route(sample(4, axis: 2)) == .send(.missionControl))
+  precondition(route(up) == .consume)
+  precondition(route(sample(4, v: -1, axis: 2)) == .send(.appExpose))
+  precondition(route(up) == .consume)
+  precondition(route(sample(8, x: 0.5, axis: 2)) == .consume)
+  precondition(route(sample(4, v: 1, axis: 2)) == .local)
+  let left = sample(1)
+  precondition(route(left) == .consume)
+  precondition(route(companion(left)) == .consume)
+  precondition(route(sample(4, v: 1)) == .send(.next))
   precondition(route(sample(1, axis: 3)) == .local)
   precondition(route(sample(1, subtype: 19)) == .local)
   precondition(route(sample(1), eligible: false) == .local)
@@ -59,7 +90,7 @@ func testDesktopSwipes() throws {
 
   let decoder = JSONDecoder(), encoder = JSONEncoder()
   for (action, arrow): (RemoteDesktopAction, UInt16) in [
-    (.previous, 123), (.next, 124), (.missionControl, 126),
+    (.previous, 123), (.next, 124), (.appExpose, 125), (.missionControl, 126),
   ] {
     var events = [CGEvent]()
     let control = Control { events.append($0) }
