@@ -81,6 +81,11 @@ final class ScalePanel {
         y: frame.midY - panel.frame.height / 2))
   }
 
+  func mirrored(_ scale: VirtualScale) {
+    update(scale, live: true)
+    detail.stringValue = "Turn off display mirroring to change the workspace size."
+  }
+
   func applied(_ scale: VirtualScale, display: CGDirectDisplayID, fallback: Bool) {
     guard panel.isVisible else { return }
     update(scale, live: true)

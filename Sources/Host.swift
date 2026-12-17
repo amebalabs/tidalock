@@ -89,7 +89,12 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
 
   func selectScale(_ requested: VirtualScale) {
     guard !session.nativeDisplay, Controller.shared.host === self else { return }
-    if requested == scale, VirtualScale.current(display) == scale, mailbox.readyForInput {
+    let mode = VirtualScale.liveMode(display)
+    if mode.isMirrored {
+      Controller.shared.scalePanel.mirrored(mode.scale ?? scale)
+      return
+    }
+    if requested == scale, mode.scale == scale, mailbox.readyForInput {
       Controller.shared.scalePanel.applied(scale, display: display, fallback: false)
       return
     }
@@ -124,8 +129,7 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     guard recovery.frameOverdue(at: now) else { return }
     // A capture timeout alone says nothing about mode support. Only fall
     // back if the live display is still in a different mode.
-    if scale != .standard, let current = VirtualScale.current(display), current != scale
-    {
+    if VirtualScale.liveMode(display).shouldTryDefault(for: scale) {
       scale = .standard
       fellBack = true
       restartVirtualCapture()
@@ -198,8 +202,16 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
         arrangementAttempts = 0
         nextCreation = now + (display == 0 ? 1 : 3)
       }
+      let mode = VirtualScale.liveMode(display)
+      // Mirroring may have started during a restart. Keep the live mode
+      // without replacing the user's preferred independent workspace.
+      if mode.isMirrored, let current = mode.scale, current != scale {
+        scale = current
+        fellBack = false
+        transition = ScaleTransition(scale)
+      }
       if display != 0, CGDisplayIsActive(display) != 0,
-        transition.ready(current: VirtualScale.current(display), request: { scale.apply(to: display) })
+        transition.ready(current: mode.scale, request: { scale.apply(to: display) })
       {
         let content = try await SCShareableContent.excludingDesktopWindows(
           false, onScreenWindowsOnly: true)
@@ -330,7 +342,9 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
       DispatchQueue.main.async {
         guard self.stream === stream, !self.session.nativeDisplay else { return }
         self.recovery.receivedFrame()
-        UserDefaults.standard.set(self.scale.width, forKey: VirtualScale.key)
+        if CGDisplayIsInMirrorSet(self.display) == 0 {
+          UserDefaults.standard.set(self.scale.width, forKey: VirtualScale.key)
+        }
         Controller.shared.scalePanel.applied(self.scale, display: self.display, fallback: self.fellBack)
         self.fellBack = false
       }

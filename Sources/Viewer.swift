@@ -215,7 +215,6 @@ final class Viewer: NSObject, NSWindowDelegate {
   private var monitor: Any?
   private var stopped = false
   private var hotKeyMode: UnsafeMutableRawPointer?
-  var forwardSystemShortcuts = true
   let desktopSwipes = DesktopSwipeTap()
   private(set) var changingMode = false
   private var reportedAway: Bool?
@@ -272,7 +271,7 @@ final class Viewer: NSObject, NSWindowDelegate {
     } else {
       desktopSwipes.stop()
     }
-    if allowed && forwardSystemShortcuts {
+    if allowed && UserDefaults.standard.forwardSystemShortcuts {
       if hotKeyMode == nil {
         hotKeyMode = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
       }

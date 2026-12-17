@@ -1,5 +1,12 @@
 import AppKit
 
+extension UserDefaults {
+  var forwardSystemShortcuts: Bool {
+    get { object(forKey: "forwardSystemShortcuts") as? Bool ?? true }
+    set { set(newValue, forKey: "forwardSystemShortcuts") }
+  }
+}
+
 // Never deserialize an opaque event from another process. Rebuild the small set
 // of supported event types with the receiving Mac's own routing information.
 struct Input: Codable {

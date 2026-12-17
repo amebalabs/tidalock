@@ -9,7 +9,18 @@ func testVirtualScale() {
   precondition(VirtualScale.preference(in: defaults) == .standard)
   precondition(VirtualScale.allCases.map(\.width) == [2048, 2560, 2880, 3200, 3840])
   precondition(VirtualScale.modeWidths == [2560, 2048, 2880, 3200, 3840])
+  let unknown = VirtualScale.matching(width: 1920, height: 1080, pixelsWide: 3840, pixelsHigh: 2160)
+  precondition(unknown == nil)
+  precondition(VirtualScale.LiveMode.independent(unknown).shouldTryDefault(for: .maximum))
+  precondition(!VirtualScale.LiveMode.independent(unknown).shouldTryDefault(for: .standard))
+  precondition(!VirtualScale.liveMode(0).shouldTryDefault(for: .maximum))
+  precondition(!VirtualScale.LiveMode.unavailable.shouldTryDefault(for: .maximum))
+  precondition(VirtualScale.LiveMode.mirrored(nil).isMirrored)
+  precondition(!VirtualScale.LiveMode.independent(unknown).isMirrored)
   for scale in VirtualScale.allCases {
+    let mirrored = VirtualScale.LiveMode.mirrored(scale)
+    precondition(mirrored.isMirrored && mirrored.scale == scale && !mirrored.shouldTryDefault(for: .maximum))
+    precondition(!VirtualScale.LiveMode.independent(scale).shouldTryDefault(for: scale))
     let w = scale.width
     let h = scale.height
     defaults.set(w, forKey: VirtualScale.key)

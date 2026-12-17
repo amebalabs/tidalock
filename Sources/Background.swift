@@ -58,7 +58,7 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
       populateRemoteDesktops(menu.submenu(remoteDesktopsMenu.title), viewer: viewer)
       if AXIsProcessTrusted() {
         add("Send System Shortcuts to Remote Mac", #selector(toggleSystemShortcuts)).state =
-          viewer.forwardSystemShortcuts ? .on : .off
+          UserDefaults.standard.forwardSystemShortcuts ? .on : .off
       } else {
         add(accessibilityTitle, #selector(enableSystemShortcuts))
       }
@@ -85,7 +85,7 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
   }
   @objc func toggleSystemShortcuts() {
     guard let viewer, viewer.controlsMac else { return }
-    viewer.forwardSystemShortcuts.toggle()
+    UserDefaults.standard.forwardSystemShortcuts.toggle()
     viewer.updateShortcuts()
   }
   var accessibilityTitle: String {

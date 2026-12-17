@@ -34,9 +34,39 @@ enum VirtualScale: Int, CaseIterable {
       pixelsHigh: mode.pixelHeight)
   }
 
+  // A readable mode outside our presets can still switch to Default. A
+  // missing display or an unsettled WindowServer must wait for recovery.
+  enum LiveMode {
+    case unavailable, mirrored(VirtualScale?), independent(VirtualScale?)
+
+    var scale: VirtualScale? {
+      switch self {
+      case .unavailable: return nil
+      case .mirrored(let scale), .independent(let scale): return scale
+      }
+    }
+
+    var isMirrored: Bool {
+      if case .mirrored = self { return true }
+      return false
+    }
+
+    func shouldTryDefault(for target: VirtualScale) -> Bool {
+      guard case .independent(let current) = self else { return false }
+      return target != .standard && current != target
+    }
+  }
+
+  static func liveMode(_ display: CGDirectDisplayID) -> LiveMode {
+    guard display != 0, CGDisplayIsActive(display) != 0 else { return .unavailable }
+    let mode = CGDisplayCopyDisplayMode(display)
+    if CGDisplayIsInMirrorSet(display) != 0 { return .mirrored(mode.flatMap(identify)) }
+    guard let mode else { return .unavailable }
+    return .independent(identify(mode))
+  }
+
   static func current(_ display: CGDirectDisplayID) -> Self? {
-    guard display != 0, CGDisplayIsActive(display) != 0 else { return nil }
-    return CGDisplayCopyDisplayMode(display).flatMap(identify)
+    liveMode(display).scale
   }
 
   // Only ever called with a display owned by the virtual host. Never change

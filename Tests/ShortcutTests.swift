@@ -1,6 +1,16 @@
 import AppKit
 
 func testShortcuts() throws {
+  let suite = "Tidalock.Shortcuts.\(UUID().uuidString)"
+  let defaults = UserDefaults(suiteName: suite)!
+  defer { defaults.removePersistentDomain(forName: suite) }
+  precondition(defaults.forwardSystemShortcuts)
+  defaults.forwardSystemShortcuts.toggle()
+  let reconnected = UserDefaults(suiteName: suite)!
+  precondition(!reconnected.forwardSystemShortcuts)
+  reconnected.forwardSystemShortcuts.toggle()
+  precondition(defaults.forwardSystemShortcuts)
+
   // Build local AppKit events only. Never post synthetic keys to the user.
   let encoder = JSONEncoder(), decoder = JSONDecoder()
   let cases: [(UInt16, String, NSEvent.ModifierFlags)] = [
