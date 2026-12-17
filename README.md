@@ -29,7 +29,7 @@ Or [download Tidalock.zip](https://github.com/amebalabs/tidalock/releases/latest
 
 ### Omarchy
 
-You’ll need the Quickshell bar, Rust stable, pkgconf, OpenSSL and SDL2 compatibility libraries. Extract the [v0.2.0 source archive](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.2.0.tar.gz) and run the installer from its root.
+You’ll need the Quickshell bar, Rust stable, pkgconf, OpenSSL and SDL2 compatibility libraries. Extract the [v0.3.0 source archive](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.3.0.tar.gz) and run the installer from its root.
 
 ```sh
 ./linux/desktop/install.sh
@@ -49,7 +49,7 @@ Sharing requires one active output, wlr-screencopy v3 and, for control, virtual 
 
 ### Use Omarchy keyboard shortcuts from the Mac
 
-With current builds on both computers, choose **Control Omarchy** and enable **Keyboard Passthrough to Omarchy** in Tidalock’s Mac menu. The setting persists across reconnects. When the viewer has focus, ⌘W, ⌘Q and ⌃⌘F go to Linux. Grant Accessibility from the same menu to forward supported macOS system shortcuts. macOS can still reserve some shortcuts and media keys.
+With v0.3.0 or later on both computers, choose **Control Omarchy** and enable **Keyboard Passthrough to Omarchy** in Tidalock’s Mac menu. The setting persists across reconnects. When the viewer has focus, ⌘W, ⌘Q and ⌃⌘F go to Linux. Grant Accessibility from the same menu to forward supported macOS system shortcuts. macOS can still reserve some shortcuts and media keys.
 
 Click another app to get your Mac shortcuts back. In full screen, move the pointer to the top of the screen to reach the menu and turn passthrough off. Losing focus releases held keys on Linux. View-only and Mac-to-Mac sessions keep their own behavior.
 
