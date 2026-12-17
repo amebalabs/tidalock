@@ -24,6 +24,9 @@ fn keycode(mac: u64) -> Option<u16> {
             6, 13, 10, 8, 12, 9, 11, 27, 24, 22, 26, 23, 25, 28, 38, 36, 40, 37, 39, 43, 51, 53,
             49, 50, 52, 15, 57, 41, 14, 0, 1,
         ][i as usize],
+        // Momentary Caps from the Karabiner bridge. Let keyd map it like a local key.
+        57 => 58,
+        64 => 187, // F17
         65 => 83,
         67 => 55,
         69 => 78,
@@ -31,16 +34,43 @@ fn keycode(mac: u64) -> Option<u16> {
         75 => 98,
         76 => 96,
         78 => 74,
+        79 => 188, // F18
+        80 => 189, // F19
         81 => 117,
-        i @ 82..=92 => [82, 79, 80, 81, 75, 76, 77, 71, 0, 72, 73][i as usize - 82],
+        i @ 82..=92 => [82, 79, 80, 81, 75, 76, 77, 71, 190, 72, 73][i as usize - 82],
+        93 => 124, // JIS Yen
+        94 => 89,  // JIS Ro
+        95 => 121, // JIS keypad comma
         i @ 96..=126 => [
-            63, 64, 65, 61, 66, 67, 0, 87, 0, 0, 0, 0, 0, 68, 0, 88, 0, 0, 110, 102, 104, 111, 62,
-            107, 60, 109, 59, 105, 106, 108, 103,
+            63, 64, 65, 61, 66, 67, 0, 87, 0, 183, 186, 184, 0, 68, 0, 88, 0, 185, 110, 102, 104,
+            111, 62, 107, 60, 109, 59, 105, 106, 108, 103,
         ][i as usize - 96],
         _ => 0,
     };
     (code != 0).then_some(code)
 }
+// AppKit sends NX_DEVICE* bits alongside the aggregate modifier flags on
+// keyboard and pointer events. Fall back to the left key for aggregate-only
+// snapshots from older clients or synthetic events.
+fn modifiers(flags: u64) -> [(u16, bool); 8] {
+    let mut keys = [(0, false); 8];
+    for (i, (left, right, lmask, rmask)) in [
+        (42, 54, 0x02u64, 0x04u64), // Shift
+        (29, 97, 0x01, 0x2000),     // Control
+        (56, 100, 0x20, 0x40),      // Option
+        (125, 126, 0x08, 0x10),     // Command
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let down = flags & (1 << (17 + i)) != 0;
+        let right_down = down && flags & rmask != 0;
+        keys[2 * i] = (left, down && (!right_down || flags & lmask != 0));
+        keys[2 * i + 1] = (right, right_down);
+    }
+    keys
+}
+
 pub struct Control {
     conn: Connection,
     pointer: Pointer,
@@ -58,7 +88,7 @@ impl Control {
         let pointer = manager.create_virtual_pointer(None, &q, ());
         queue.roundtrip(&mut State::default())?;
         let mut keys = AttributeSet::new();
-        for k in 1..=127 {
+        for k in (1..=127).chain(183..=190) {
             keys.insert(KeyCode(k));
         }
         let keyboard = VirtualDevice::builder()
@@ -108,8 +138,8 @@ impl Control {
             return self.release();
         }
         let flags = m["flags"].as_u64().context("missing flags")?;
-        for (bit, key) in [(17, 42), (18, 29), (19, 56), (20, 125)] {
-            self.key(key, flags & (1 << bit) != 0)?;
+        for (key, down) in modifiers(flags) {
+            self.key(key, down)?;
         }
         let time = self.start.elapsed().as_millis() as u32;
         match kind {
@@ -176,8 +206,47 @@ mod tests {
     #[test]
     fn key_positions() {
         assert_eq!(keycode(0), Some(30));
+        assert_eq!(keycode(57), Some(58));
         assert_eq!(keycode(123), Some(105));
+        for (index, mac) in [105, 107, 113, 106, 64, 79, 80, 90].into_iter().enumerate() {
+            assert_eq!(keycode(mac), Some(183 + index as u16));
+        }
         assert_eq!(keycode(65535), None);
+    }
+    #[test]
+    fn modifier_snapshots() {
+        let held = |flags| {
+            modifiers(flags)
+                .into_iter()
+                .filter_map(|(key, down)| down.then_some(key))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(held(0x1e0000), [42, 29, 56, 125]);
+        assert_eq!(held(0x1e0000 | 0x2054), [54, 97, 100, 126]);
+        assert_eq!(held(0x20006), [42, 54]);
+        assert_eq!(held(0x20004), [54]);
+        assert!(held(0x2004).is_empty());
+    }
+    #[test]
+    #[ignore = "emits Caps Lock and Shift on the active Hyprland session"]
+    fn held_caps() {
+        let mut control = Control::new().unwrap();
+        // Allow the compositor and keyd to attach to the new uinput device.
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let down = br#"{"kind":"keyDown","key":57,"flags":0}"#;
+        control.apply(down).unwrap();
+        control.apply(down).unwrap();
+        control
+            .apply(br#"{"kind":"flags","key":60,"flags":131076}"#)
+            .unwrap();
+        assert_eq!(control.keys, BTreeSet::from([54, 58]));
+        control
+            .apply(br#"{"kind":"keyUp","key":57,"flags":131076}"#)
+            .unwrap();
+        assert_eq!(control.keys, BTreeSet::from([54]));
+        control.apply(down).unwrap();
+        control.apply(br#"{"kind":"release"}"#).unwrap();
+        assert!(control.keys.is_empty());
     }
     #[test]
     #[ignore = "requires Hyprland virtual pointer and uinput"]

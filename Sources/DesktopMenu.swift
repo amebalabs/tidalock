@@ -119,6 +119,32 @@ extension Controller {
     }
     menu.addItem(.separator())
   }
+  @objc func togglePassthrough() {
+    guard let viewer, viewer.supportsPassthrough else { return }
+    UserDefaults.standard.omarchyPassthrough.toggle()
+    viewer.updateShortcuts()
+  }
+  @objc func setupKarabiner() {
+    guard let viewer, viewer.supportsPassthrough else { return }
+    viewer.resignControl()
+    defer { viewer.updateShortcuts() }
+    do {
+      try Karabiner.installRule()
+      let alert = NSAlert()
+      alert.messageText = "Put Tidalock first in Complex Modifications"
+      alert.informativeText = """
+        In Karabiner-Elements 16 or later, open Complex Modifications → Add predefined rule. \
+        Enable “Tidalock: keyboard passthrough to Omarchy” and drag it to the top of your profile.
+
+        Simple Modifications still apply. The rule reserves F20 for Caps Lock while passthrough is active.
+        """
+      alert.addButton(withTitle: "Open Karabiner-Elements")
+      alert.addButton(withTitle: "Later")
+      if alert.runModal() == .alertFirstButtonReturn {
+        NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications/Karabiner-Elements.app"))
+      }
+    } catch { NSAlert(error: error).runModal() }
+  }
   @objc func desktopAction(_ sender: NSMenuItem) {
     guard (0...4).contains(sender.tag) else { return }
     desktopMenu.send(UInt8(sender.tag))

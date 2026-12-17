@@ -26,7 +26,7 @@ log="$XDG_STATE_HOME/log"
 if [[ -n ${DSS_REVERSE:-} ]]; then
   for n in {1..100}; do [[ -f "$XDG_STATE_HOME/tidalock/pair" ]] && break; sleep .02; done
   # The fixture closes the stream after decoding. A failure triggers systemd reconnect.
-  if target/release/tidalock --reverse-view-only 2>"$log"; then exit 1; fi
+  if DSS_MODE=watch DSS_STATUS_FILE="$XDG_STATE_HOME/ready" target/release/tidalock --reverse-view-only 2>"$log"; then exit 1; fi
   wait "$host"
   grep -q "Mac acknowledged decoding the first" "$log" || { cat "$log"; exit 1; }
   exit

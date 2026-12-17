@@ -63,6 +63,16 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
         add(accessibilityTitle, #selector(enableSystemShortcuts))
       }
     }
+    if let viewer, viewer.supportsPassthrough {
+      let enabled = UserDefaults.standard.omarchyPassthrough
+      add("Keyboard Passthrough to Omarchy", #selector(togglePassthrough)).state = enabled ? .on : .off
+      if enabled && Karabiner.available && !viewer.surface.karabiner.active {
+        add("Set Up Karabiner…", #selector(setupKarabiner))
+      }
+      if enabled && !AXIsProcessTrusted() {
+        add(accessibilityTitle, #selector(enableSystemShortcuts))
+      }
+    }
     if canScale { add("Virtual Display Settings…", #selector(showScalePanel)) }
     if pairing != nil {
       add(recovery.paused ? "Resume" : "Pause", #selector(togglePause))
@@ -93,7 +103,7 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
   }
 
   @objc func enableSystemShortcuts() {
-    guard viewer?.controlsMac == true else { return }
+    guard let viewer, viewer.controlsMac || viewer.supportsPassthrough else { return }
     requestAccess(.input)
   }
   @objc func showSharingSetup() {

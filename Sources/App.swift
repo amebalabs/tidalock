@@ -109,6 +109,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var started = Date()
   var waiting = false
   func applicationDidFinishLaunching(_ notification: Notification) {
+    Karabiner().capture(false)
     let bar = NSMenu()
     let main = bar.submenu("Tidalock")
     updates = Updates(
@@ -605,7 +606,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let mode = peer.info.adaptive == true ? Viewer.displayMode(Viewer.targetScreen) : nil
         if let mode { approval.append(mode) }
         try session.send(approval)
-        viewer = try Viewer(session, control: control, displayMode: mode)
+        viewer = try Viewer(
+          session, control: control, displayMode: mode, physicalKeys: peer.info.physicalKeys == true)
       } catch { end(error.localizedDescription) }
       return
     }

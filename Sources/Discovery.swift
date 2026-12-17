@@ -12,6 +12,7 @@ struct Beacon: Codable, Equatable {
   var tiles: Int? = nil
   var desktop: Int? = nil
   var adaptive: Bool? = nil
+  var physicalKeys: Bool? = nil
   var valid: Bool {
     service == "DSS4" && key.count == 32 && !name.isEmpty && name.count <= 64
       && name.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) }
