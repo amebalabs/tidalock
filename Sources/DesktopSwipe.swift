@@ -18,7 +18,7 @@ enum DesktopBinding: String, CaseIterable {
 enum RemoteDesktopAction: Int {
   case previous = 123, next = 124, appExpose = 125, missionControl = 126
 
-  func inputs(using defaults: UserDefaults) -> [Input] {
+  func inputs(using defaults: UserDefaults, heldCommand: UInt16? = nil) -> [Input] {
     let f12 = self == .missionControl && defaults.bool(forKey: DesktopBinding.f12.rawValue)
     let option = (self == .previous || self == .next)
       && defaults.bool(forKey: DesktopBinding.option.rawValue)
@@ -29,6 +29,9 @@ enum RemoteDesktopAction: Int {
       flags.formSymmetricDifference(flag)
       messages.append(Input(kind: .flags, key: code, flags: flags.rawValue))
     }
+    // Command selects the destination. Keep it out of the host's shortcut
+    // and restore it only if the viewer already forwarded a Command press.
+    if let heldCommand { messages.append(Input(kind: .flags, key: heldCommand)) }
     if !f12 { modifier(59, .maskControl) }
     if option { modifier(58, .maskAlternate) }
     // macOS includes the function flag on the arrow or F-key itself.
@@ -37,6 +40,7 @@ enum RemoteDesktopAction: Int {
     messages.append(Input(kind: .keyUp, key: key, flags: keyFlags))
     if option { modifier(58, .maskAlternate) }
     if !f12 { modifier(59, .maskControl) }
+    if let heldCommand { modifier(heldCommand, .maskCommand) }
     return messages
   }
 }
@@ -46,6 +50,7 @@ enum RemoteDesktopAction: Int {
 // github.com/oomol-lab/dockswipe and github.com/joshuarli/iss.
 struct DesktopSwipe {
   static let preference = "forwardDesktopSwipes"
+  static let requireCommand = "requireCommandForRemoteSwipes"
   static let gesture: UInt32 = 29
   static let dock: UInt32 = 30
   static let mask = (CGEventMask(1) << gesture) | (CGEventMask(1) << dock)
@@ -69,7 +74,8 @@ struct DesktopSwipe {
   private var lastDockTime: CGEventTimestamp = 0
 
   mutating func route(
-    _ event: CGEvent, eligible: @autoclosure () -> Bool, commandHeld: @autoclosure () -> Bool
+    _ event: CGEvent, eligible: @autoclosure () -> Bool, commandHeld: @autoclosure () -> Bool,
+    requireCommand: @autoclosure () -> Bool = false
   ) -> Decision {
     let subtype = event.getIntegerValueField(CGEventField(rawValue: 110)!)
     if event.type.rawValue == Self.gesture {
@@ -87,7 +93,9 @@ struct DesktopSwipe {
     if phase == .began {
       // Ownership stays fixed until lift, even if Command changes mid-swipe.
       captured = nil
-      guard eligible(), !event.flags.contains(.maskCommand), !commandHeld() else { return .local }
+      guard eligible() else { return .local }
+      let command = event.flags.contains(.maskCommand) || commandHeld()
+      guard command == requireCommand() else { return .local }
       captured = axis
       cancelled = false
       progress = 0

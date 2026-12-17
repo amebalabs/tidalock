@@ -513,6 +513,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if !idle {
       restoreViewerMode()
       host?.checkCapture()
+      viewer?.checkSwipeAccess()
       viewer?.reportActivity(away: viewerAway)
       // TCP keepalives detect a lost cable even when the desktop is still.
       // Discovery packets can be delayed while either app is in the background.

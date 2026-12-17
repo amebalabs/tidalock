@@ -51,7 +51,8 @@ final class DesktopSwipeTap {
     guard let viewer else { return false }
     switch swipe.route(
       event, eligible: viewer.acceptsDesktopSwipe,
-      commandHeld: CGEventSource.flagsState(.combinedSessionState).contains(.maskCommand)
+      commandHeld: CGEventSource.flagsState(.combinedSessionState).contains(.maskCommand),
+      requireCommand: UserDefaults.standard.bool(forKey: DesktopSwipe.requireCommand)
     ) {
     case .local: return false
     case .consume: return true
@@ -88,7 +89,9 @@ extension Viewer {
       !app.sleeping, !app.sessionInactive, surface.buttons.isEmpty else { return }
     // Position the pointer in the remote Spaces bar for the Add (+) button.
     if action == .missionControl { surface.send(Input(kind: .move, x: 0.5, y: 0.01)) }
-    for input in action.inputs(using: .standard) { surface.send(input) }
+    for input in action.inputs(using: .standard, heldCommand: surface.heldCommand) {
+      surface.send(input)
+    }
   }
 }
 
@@ -120,6 +123,9 @@ extension Controller {
       controls.addItem(withTitle: label, action: nil, keyEquivalent: "")
     }
     if enabled {
+      let requireCommand = UserDefaults.standard.bool(forKey: DesktopSwipe.requireCommand)
+      let mode = item("Require ⌘ for Remote Swipes", #selector(toggleSwipeCommand))
+      mode.state = requireCommand ? .on : .off
       if !AXIsProcessTrusted() {
         _ = item("Allow Accessibility on This Mac…", #selector(enableSystemShortcuts))
       } else if viewer.desktopSwipes.unavailable {
@@ -127,7 +133,9 @@ extension Controller {
       } else if !viewer.desktopSwipes.running {
         hint("Click the remote desktop to activate swipes")
       } else {
-        hint("Listening for swipes · Hold ⌘ for this Mac")
+        hint(requireCommand
+          ? "Listening for ⌘ swipes · Plain swipes stay local"
+          : "Listening for swipes · Hold ⌘ for this Mac")
       }
       switch viewer.desktopSwipes.lastAction {
       case .missionControl: hint("Last swipe sent to Mission Control")
@@ -163,6 +171,12 @@ extension Controller {
       let binding = DesktopBinding(rawValue: key) else { return }
     let defaults = UserDefaults.standard
     defaults.set(!defaults.bool(forKey: binding.rawValue), forKey: binding.rawValue)
+  }
+
+  @objc func toggleSwipeCommand() {
+    let defaults = UserDefaults.standard
+    guard viewer?.controlsMac == true, defaults.bool(forKey: DesktopSwipe.preference) else { return }
+    defaults.set(!defaults.bool(forKey: DesktopSwipe.requireCommand), forKey: DesktopSwipe.requireCommand)
   }
 
   @objc func toggleDesktopSwipes() {

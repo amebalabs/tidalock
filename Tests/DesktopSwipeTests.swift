@@ -88,6 +88,23 @@ func testDesktopSwipes() throws {
   precondition(route(sample(1)) == .consume)
   precondition(route(sample(4, v: -2)) == .send(.previous))
 
+  func inverted(_ event: CGEvent, command: Bool = false) -> DesktopSwipe.Decision {
+    swipe.route(event, eligible: true, commandHeld: command, requireCommand: true)
+  }
+  for (axis, speed, action): (Int64, Double, RemoteDesktopAction) in [
+    (1, -1, .previous), (1, 1, .next), (2, 1, .missionControl), (2, -1, .appExpose),
+  ] {
+    let start = sample(1, axis: axis)
+    precondition(inverted(start) == .local)
+    precondition(inverted(companion(start)) == .local)
+    precondition(inverted(sample(4, v: speed, axis: axis), command: true) == .local)
+    precondition(inverted(start, command: true) == .consume)
+    precondition(inverted(companion(start)) == .consume)
+    precondition(inverted(sample(4, v: speed, axis: axis)) == .send(action))
+    precondition(inverted(sample(1, axis: axis, flags: .maskCommand)) == .consume)
+    precondition(inverted(sample(8, axis: axis)) == .consume)
+  }
+
   let suite = "Tidalock.DesktopTests." + UUID().uuidString
   let defaults = UserDefaults(suiteName: suite)!
   defer { defaults.removePersistentDomain(forName: suite) }
@@ -125,6 +142,15 @@ func testDesktopSwipes() throws {
     precondition(events.map { $0.flags.rawValue } == flags)
     precondition(events.filter { $0.type == .keyDown }.count == 1)
     precondition(events.filter { $0.type == .keyUp }.count == 1 && !control.hasHeldInput)
+    for command: UInt16 in [54, 55] {
+      let withCommand = action.inputs(using: defaults, heldCommand: command)
+      precondition(withCommand.map(\.key) == [command] + keys + [command])
+      precondition(withCommand.map(\.flags) == [0] + flags + [CGEventFlags.maskCommand.rawValue])
+      for input in withCommand { control.apply(input, to: .zero) }
+      precondition(control.hasHeldInput)
+      control.apply(Input(kind: .flags, key: command), to: .zero)
+      precondition(!control.hasHeldInput)
+    }
   }
   print("PASS desktop swipes, Command bypass, cancellation and alternate Mac shortcuts")
 }

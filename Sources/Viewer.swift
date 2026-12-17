@@ -13,6 +13,7 @@ final class Surface: NSView {
   }()
   var canControl = false
   var buttons = Set<Int>()
+  var heldCommand: UInt16?
   var resuming = false
   var imageRect = CGRect.zero
   var extent = DesktopExtent.fiveK
@@ -145,6 +146,13 @@ final class Surface: NSView {
       guard e.window == window || e.windowNumber <= 0,
         let key = Input.keyboard(e, focused: hasKeyboardFocus, remoteMac: session.reverseControl == nil)
       else { return e }
+      if key.kind == .flags {
+        if !e.modifierFlags.contains(.command) {
+          heldCommand = nil
+        } else if key.key == 54 || key.key == 55 {
+          heldCommand = key.key
+        }
+      }
       send(key)
       return nil
     case .mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown,
@@ -252,6 +260,17 @@ final class Viewer: NSObject, NSWindowDelegate {
     !stopped && surface.canControl && surface.session?.reverseControl == nil
   }
 
+  private var lastSwipeCheck: TimeInterval = 0
+  func checkSwipeAccess() {
+    // An Accessibility grant can arrive after the viewer regained focus.
+    let now = ProcessInfo.processInfo.systemUptime
+    guard now - lastSwipeCheck >= 2 else { return }
+    lastSwipeCheck = now
+    guard controlsMac, surface.hasKeyboardFocus,
+      UserDefaults.standard.bool(forKey: DesktopSwipe.preference) else { return }
+    if desktopSwipes.running != AXIsProcessTrusted() { updateShortcuts() }
+  }
+
   func updateShortcuts() {
     guard controlsMac, surface.hasKeyboardFocus, AXIsProcessTrusted() else {
       restoreShortcuts()
@@ -284,6 +303,7 @@ final class Viewer: NSObject, NSWindowDelegate {
   func resignControl() {
     restoreShortcuts()
     surface.buttons.removeAll()
+    surface.heldCommand = nil
     surface.send(Input(kind: .release))
   }
 
