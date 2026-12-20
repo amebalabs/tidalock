@@ -11,6 +11,7 @@ struct Beacon: Codable, Equatable {
   let key: Data
   var tiles: Int? = nil
   var desktop: Int? = nil
+  var uhd: Bool? = nil
   var adaptive: Bool? = nil
   var physicalKeys: Bool? = nil
   var valid: Bool {
@@ -28,7 +29,7 @@ struct Beacon: Codable, Equatable {
         || name.localizedCaseInsensitiveContains("MacBook") ? "laptopcomputer" : "desktopcomputer")
     return Beacon(
       role: role, ready: ready, service: "DSS4", name: name.isEmpty ? "Mac" : name, model: model,
-      key: key, tiles: 1, desktop: 1)
+      key: key, tiles: 1, desktop: 1, uhd: true)
   }
 }
 

@@ -77,13 +77,17 @@ See the [Linux guide](linux/README.md) for network configuration, firewall rules
 
 Install Tidalock on both Macs. Choose **Main Mac** on the viewing computer and **Secondary Mac** on the computer you want to control. Allow Local Network on both Macs and Screen Recording on the Secondary Mac. For remote input, also grant Accessibility there. Click **Connect** on the Main Mac and **Pair & Allow** on the Secondary Mac.
 
-The Main Mac displays a virtual 5K desktop from the Secondary Mac. Paired Macs reconnect automatically. Use **Pause** to suspend sharing.
+The Main Mac displays a virtual desktop from the Secondary Mac. Paired Macs reconnect automatically. Use **Pause** to suspend sharing.
 
 ## Mac-to-Mac display and controls
 
 ### On the shared Mac (Secondary Mac)
 
-Open **Tidalock → Virtual Display Settings…** and choose one of five Retina sizes, from **Larger Text** to **More Space**. The stream stays at 5K. Turn on **Use Tidalock as main display** to make the virtual desktop primary while connected. Tidalock restores the previous main display on disconnect when available.
+Open **Tidalock → Virtual Display Settings…** and choose one of five Retina sizes, from **Larger Text** to **More Space**. For the sharpest text in full screen, choose the size marked **Native 2×**.
+
+When both Macs support 4K streaming and the viewer’s current display mode renders at 3840 × 2160, **Larger Text** gives you a 1920 × 1080 workspace at 2×. Other modes and older peers use the 5K stream. Tidalock remembers the size separately for each stream. Reconnect after changing the viewing display to renegotiate the resolution.
+
+Turn on **Use Tidalock as main display** to make the virtual desktop primary while connected. Tidalock restores the previous main display on disconnect when available.
 
 <img src="docs/virtual-scaling.gif" width="526" alt="The five Retina sizes change the desktop workspace while the main display option stays on">
 

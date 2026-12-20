@@ -208,6 +208,10 @@ final class Viewer: NSObject, NSWindowDelegate {
   static var targetScreen: NSScreen? {
     NSScreen.screens.first(where: { $0.localizedName.contains("Studio Display") }) ?? NSScreen.main
   }
+  static func prefers4K(_ screen: NSScreen?) -> Bool {
+    guard let screen else { return false }
+    return DesktopExtent.matches4K(points: screen.frame.size, scale: screen.backingScaleFactor)
+  }
   // Use backing pixels for the current scaled mode, not the panel's EDID size.
   static func displayMode(_ screen: NSScreen?) -> Data? {
     guard let screen else { return nil }
@@ -249,6 +253,7 @@ final class Viewer: NSObject, NSWindowDelegate {
     surface.resuming = window != nil
     lastMode = displayMode
     surface.adaptive = displayMode != nil
+    surface.extent = session.virtualExtent
     surface.session = session
     surface.canControl = control
     win.title = control ? "Tidalock" : "Tidalock — View Only"

@@ -1,9 +1,22 @@
 import CoreGraphics
 import Foundation
 
-// Logical workspace widths, in the order shown in the picker. The backing
-// surface is always Retina. The capture and wire format remain 5120 × 2880.
+extension DesktopExtent {
+  static func matches4K(points: CGSize, scale: CGFloat) -> Bool {
+    points.width * scale == CGFloat(fourK.w) && points.height * scale == CGFloat(fourK.h)
+  }
+
+  var streamName: String { self == .fourK ? "4K" : "5K" }
+  var presets: [VirtualScale] {
+    self == .fourK ? [.retina, .larger, .standard, .medium, .spacious]
+      : [.larger, .standard, .medium, .spacious, .maximum]
+  }
+}
+
+// Register both sets together so a retained display can reconnect to either
+// stream size without removing the desktop or moving the user's windows.
 enum VirtualScale: Int, CaseIterable {
+  case retina = 1920
   case larger = 2048
   case standard = 2560
   case medium = 2880
@@ -24,8 +37,28 @@ enum VirtualScale: Int, CaseIterable {
   }
 
   static let key = "virtualDesktopWidth"
-  static func preference(in defaults: UserDefaults = .standard) -> Self {
-    Self(rawValue: defaults.integer(forKey: key)) ?? .standard
+  private static let fourKKey = "virtualDesktopWidth4K"
+  private static let last4K = "lastVirtualStream4K"
+
+  static var lastExtent: DesktopExtent {
+    UserDefaults.standard.bool(forKey: last4K) ? .fourK : .fiveK
+  }
+
+  static func preference(for extent: DesktopExtent = .fiveK, in defaults: UserDefaults = .standard) -> Self {
+    let old = Self(rawValue: defaults.integer(forKey: key)) ?? .standard
+    guard extent == .fourK else { return old == .retina ? .larger : old }
+    if let saved = Self(rawValue: defaults.integer(forKey: fourKKey)), extent.presets.contains(saved) {
+      return saved
+    }
+    // Keep the endpoints of the picker on first connecting a 4K viewer.
+    if old == .larger { return .retina }
+    return old == .maximum ? .spacious : old
+  }
+
+  func save(for extent: DesktopExtent, in defaults: UserDefaults = .standard) {
+    guard extent.presets.contains(self) else { return }
+    defaults.set(width, forKey: extent == .fourK ? Self.fourKKey : Self.key)
+    defaults.set(extent == .fourK, forKey: Self.last4K)
   }
 
   static func identify(_ mode: CGDisplayMode) -> Self? {

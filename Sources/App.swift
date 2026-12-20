@@ -561,7 +561,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     generation += 1
     let token = generation
     let identity = discovery.identity
-    let rate = incoming == nil ? Viewer.targetScreen?.maximumFramesPerSecond ?? 60 : 120
+    let screen = incoming == nil ? (reconnectWindow?.screen ?? Viewer.targetScreen) : nil
+    let rate = incoming == nil ? screen?.maximumFramesPerSecond ?? 60 : 120
+    let offer4K = peer.info.uhd == true && (incoming != nil || Viewer.prefers4K(screen))
     let offer = peer.info.tiles == 1 ? rate : nil
     if incoming == nil {
       heading("Connecting…", peer.info.name, model: peer.info.model)
@@ -571,7 +573,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       do {
         let wire = try incoming ?? Wire.connect(peer.ip, listen: false)
         let session = try Session(
-          wire, identity: identity, peer: peer.info.key, host: incoming != nil, offerRate: offer)
+          wire, identity: identity, peer: peer.info.key, host: incoming != nil, offerRate: offer,
+          offer4K: offer4K)
         DispatchQueue.main.async {
           guard self.generation == token else {
             wire.stop()
@@ -651,7 +654,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       systemSymbolName: "rectangle.on.rectangle.fill", accessibilityDescription: "Sharing screen")
     heading(
       control ? "Sharing with control" : "Sharing for viewing",
-      session.nativeDisplay ? "Sharing your built-in display." : "Sharing Tidalock 5K.",
+      session.nativeDisplay ? "Sharing your built-in display." : "Sharing Tidalock (\(session.virtualExtent.streamName)).",
       model: request?.info.model)
     var buttons = [button("Pause Sharing", #selector(togglePause))]
     if !session.nativeDisplay {

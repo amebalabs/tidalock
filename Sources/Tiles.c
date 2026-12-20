@@ -12,7 +12,6 @@ enum {
   Rows = DSSRows,
   Width = W * Columns,
   Height = H * Rows,
-  Pitch = Width * 4,
   TileBytes = W * H * 4,
   Solid = 0xffff,
   RGB = 0x8000
@@ -35,8 +34,8 @@ _Static_assert(sizeof(Record) == 8 && sizeof(Motion) == 4, "Wire layout");
 static inline const uint8_t *at(DSSImage image, int x, int y) {
   return (const uint8_t *)image.pixels + y * image.pitch + x * 4;
 }
-static inline bool inside(int x, int y, int w, int h) {
-  return x >= 0 && x + w <= Width && y >= 0 && y + h <= Height;
+static inline bool inside(int width, int height, int x, int y, int w, int h) {
+  return x >= 0 && x + w <= width && y >= 0 && y + h <= height;
 }
 static bool equalRect(const uint8_t *a, size_t sa, const uint8_t *b, size_t sb,
                       int w, int h) {
@@ -107,7 +106,7 @@ typedef struct {
     int x, y;
   } samples[SampleLimit];
   Motion tried[CandidateLimit], best;
-  int count, checked, score;
+  int width, height, count, checked, score;
 } Votes;
 
 // Stop when a candidate covers almost all sampled changes or the search
@@ -124,7 +123,7 @@ static bool consider(Votes *v, DSSImage now, DSSImage old, Motion m) {
   int score = 0;
   for (int i = 0; i < v->count; i++) {
     int x = v->samples[i].x, y = v->samples[i].y;
-    if (inside(x + m.dx, y + m.dy, 32, 4) &&
+    if (inside(v->width, v->height, x + m.dx, y + m.dy, 32, 4) &&
         equalRect(at(now, x, y), now.pitch, at(old, x + m.dx, y + m.dy),
                   old.pitch, 32, 4))
       score++;
@@ -146,7 +145,7 @@ static inline bool contrast(const uint8_t *p) {
   return false;
 }
 static Motion translation(DSSImage now, DSSImage old, const uint64_t *dirty,
-                          int *table, Motion hint) {
+                          int *table, Motion hint, int width, int height) {
   Motion none = {0};
   if (!old.pixels)
     return none;
@@ -156,9 +155,8 @@ static Motion translation(DSSImage now, DSSImage old, const uint64_t *dirty,
   if (area < 8)
     return none;
 
-  // A coprime stride walks the entire grid before repeating. Each 32x4
-  // sample fits inside its tile, including the last row and column.
-  Votes votes = {0};
+  // Keep the fixed wire grid but exclude samples beyond a clipped edge.
+  Votes votes = {.width = width, .height = height};
   for (int i = 0; i < Rows * Columns && votes.count < SampleLimit; ++i) {
     int id = (i * 487 + 939) % (Rows * Columns);
     int col = id % Columns, row = id / Columns;
@@ -166,6 +164,8 @@ static Motion translation(DSSImage now, DSSImage old, const uint64_t *dirty,
       continue;
     int x = col * W + 17 + (row * 37 + col * 11) % 64,
         y = row * H + 12 + (row * 29 + col * 17) % 38;
+    if (!inside(width, height, x, y, 32, 4))
+      continue;
     if (!memcmp(at(now, x, y), at(old, x, y), 128) || !contrast(at(now, x, y)))
       continue;
     votes.samples[votes.count].x = x;
@@ -190,7 +190,7 @@ static Motion translation(DSSImage now, DSSImage old, const uint64_t *dirty,
           return votes.best;
         goto next;
       }
-      if (y + d <= Height - 4 &&
+      if (y + d <= height - 4 &&
           equalRect(p, now.pitch, at(old, x, y + d), old.pitch, 32, 4)) {
         if (consider(&votes, now, old, (Motion){0, d}))
           return votes.best;
@@ -201,9 +201,9 @@ static Motion translation(DSSImage now, DSSImage old, const uint64_t *dirty,
     // four-pixel fingerprints that would evict one another in the index.
     for (int step = 0; step <= 96; ++step) {
       int yy = y + ((step & 1) ? -(step + 1) / 2 : step / 2);
-      if (yy < 0 || yy > Height - 4)
+      if (yy < 0 || yy > height - 4)
         continue;
-      for (int xx = x < 64 ? 0 : x - 64; xx <= x + 64 && xx <= Width - 32;
+      for (int xx = x < 64 ? 0 : x - 64; xx <= x + 64 && xx <= width - 32;
            ++xx) {
         const uint8_t *q = at(old, xx, yy);
         if (!memcmp(p, q, 16) && equalRect(p, now.pitch, q, old.pitch, 32, 4)) {
@@ -218,23 +218,23 @@ static Motion translation(DSSImage now, DSSImage old, const uint64_t *dirty,
   if (area < 24)
     return votes.best;
   memset(table, 0, Entries * sizeof(*table));
-  for (int y = 81; y <= Height - LandmarkHeight; y += 157) {
+  for (int y = 81; y <= height - LandmarkHeight; y += 157) {
     if (!dirty[y / H])
       continue;
     const uint8_t *p = at(old, 0, y);
-    for (int x = 0; x <= Width - LandmarkWidth; ++x) {
+    for (int x = 0; x <= width - LandmarkWidth; ++x) {
       unsigned key = landmark(p + x * 4, old.pitch);
       if (key)
-        table[key] = y * Width + x;
+        table[key] = y * width + x;
     }
   }
   // Search every eighth line first. Each pass spans the whole desktop,
   // so a repeated pattern near the top cannot consume the entire search.
   for (int pass = 0; pass < SearchPasses; pass++) {
-    for (int y = pass; y <= Height - LandmarkHeight; y += SearchPasses) {
+    for (int y = pass; y <= height - LandmarkHeight; y += SearchPasses) {
       if (!dirty[y / H])
         continue;
-      for (int x = 93; x <= Width - LandmarkWidth; x += 153) {
+      for (int x = 93; x <= width - LandmarkWidth; x += 153) {
         if (!(dirty[y / H] & (1ULL << (x / W))))
           continue;
         const uint8_t *p = at(now, x, y);
@@ -243,7 +243,7 @@ static Motion translation(DSSImage now, DSSImage old, const uint64_t *dirty,
         const int index = table[landmark(p, now.pitch)];
         if (!index)
           continue;
-        int xx = index % Width, yy = index / Width;
+        int xx = index % width, yy = index / width;
         if ((x == xx && y == yy) ||
             !equalRect(p, now.pitch, at(old, xx, yy), old.pitch, 32, 4) ||
             memcmp(p + 207 * 4 + now.pitch * 8, at(old, xx + 207, yy + 8),
@@ -451,9 +451,10 @@ static void encodeRow(void *context, size_t row) {
     lane->size = 0;
     return;
   }
-  if (t->width == Width && t->height == Height && old.pixels && now.pitch == Pitch && old.pitch == Pitch &&
+  size_t lines = t->height - row * H;
+  if (old.pixels && now.pitch == (size_t)t->width * 4 && old.pitch == now.pitch &&
       t->dirty[row] == UINT64_MAX &&
-      !memcmp(at(now, 0, row * H), at(old, 0, row * H), Pitch * H)) {
+      !memcmp(at(now, 0, row * H), at(old, 0, row * H), now.pitch * (lines < H ? lines : H))) {
     lane->size = 0;
     return;
   }
@@ -470,8 +471,9 @@ static void encodeRow(void *context, size_t row) {
     if (old.pixels) {
       // Promote a fully shifted tile to one copy. Adjacent copies can be
       // combined into long sequential reads on the viewer.
-      if ((dx || dy) && inside(x + dx, y + dy, W, H) &&
-          equalRect(src, now.pitch, at(old, x + dx, y + dy), old.pitch, W, H)) {
+      if ((dx || dy) && inside(t->width, t->height, x + dx, y + dy, record.w, record.h) &&
+          equalRect(src, now.pitch, at(old, x + dx, y + dy), old.pitch,
+                    record.w, record.h)) {
         memcpy(lane->data + size, &record, sizeof(record));
         size += sizeof(record);
         continue;
@@ -481,7 +483,7 @@ static void encodeRow(void *context, size_t row) {
       x += record.x;
       y += record.y;
       src = at(now, x, y);
-      if ((dx || dy) && inside(x + dx, y + dy, record.w, record.h) &&
+      if ((dx || dy) && inside(t->width, t->height, x + dx, y + dy, record.w, record.h) &&
           equalRect(src, now.pitch, at(old, x + dx, y + dy), old.pitch,
                     record.w, record.h)) {
         memcpy(lane->data + size, &record, sizeof(record));
@@ -522,10 +524,8 @@ size_t DSSEncode(DSSTiles *t, DSSImage image, DSSImage previous,
   t->image = image;
   t->previous = previous;
   t->dirty = dirty;
-  // The motion search assumes a complete 5K reference.
-  t->shift = t->width == Width && t->height == Height
-                 ? translation(image, previous, dirty, t->table, t->shift)
-                 : (Motion){0};
+  t->shift = translation(image, previous, dirty, t->table, t->shift,
+                         t->width, t->height);
   memcpy(t->packet, &t->shift, sizeof(Motion));
   dispatch_apply_f(Rows, DISPATCH_APPLY_AUTO, t, encodeRow);
   t->image = t->previous = (DSSImage){0};
@@ -630,7 +630,7 @@ static void decodeRow(void *context, size_t row) {
 
 bool DSSDecode(const void *packet, size_t count, void *output,
                const void *previous, const uint64_t *stale, uint64_t *changed) {
-  return DSSDecodeExtent(packet, count, output, previous, stale, changed, Width, Height, Pitch);
+  return DSSDecodeExtent(packet, count, output, previous, stale, changed, Width, Height, Width * 4);
 }
 
 bool DSSDecodeExtent(const void *packet, size_t count, void *output,

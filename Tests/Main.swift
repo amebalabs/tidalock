@@ -177,7 +177,8 @@ func pixels() throws {
     try testPresentation()
     try streamingTests()
     maintenanceTests()
-    try tileTests()
+    try tileTests(.fourK)
+    try tileTests(.fiveK)
     try pixels()
     print("PASS lossless 5K, reuse, noise, last pixel, truncation and invalid lengths")
   }

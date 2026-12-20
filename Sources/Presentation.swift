@@ -161,8 +161,9 @@ final class VideoReceiver {
   }
 
   func receive(adaptive: Bool, resized: (DesktopExtent) -> Void, firstImage: @escaping () -> Void) throws {
-    var extent = DesktopExtent.fiveK
+    var extent = session.virtualExtent
     if adaptive { extent = try DesktopExtent(header: session.receive(limit: 8)) }
+    Logger().notice("Receiving desktop \(extent.w, privacy: .public) × \(extent.h, privacy: .public)")
     var number = 0
     while true {
       resized(extent)

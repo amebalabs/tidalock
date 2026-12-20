@@ -15,6 +15,7 @@ struct DesktopExtent: Equatable {
   var rows: Int { (h + 63) / 64 }
   var bytes: Int { pitch * h }
   var packetLimit: Int { 4 + w * h * 4 + rows * ((w + 127) / 128) * 8 }
+  static let fourK = DesktopExtent(w: 3840, h: 2160)
   static let fiveK = DesktopExtent(w: 5120, h: 2880)
   private init(w: Int, h: Int) { self.w = w; self.h = h }
   init(header: Data) throws {
@@ -192,11 +193,12 @@ final class Session {
   // A nil rate selects the 0.2 wire format. Only switch after *both* ends
   // authenticate support, even if an outdated discovery packet is received.
   private(set) var tileRate: Int?
+  private(set) var virtualExtent = DesktopExtent.fiveK
   private(set) var nativeDisplay = false
   private(set) var reverseControl: Bool?
   init(
     _ wire: Wire, identity: Curve25519.KeyAgreement.PrivateKey, peer: Data, host: Bool,
-    offerRate: Int? = nil, menu: Bool = false
+    offerRate: Int? = nil, offer4K: Bool = false, menu: Bool = false
   ) throws {
     self.wire = wire
     // One relative kernel timeout covers authentication and partial reads,
@@ -219,7 +221,11 @@ final class Session {
     tx = derive(host ? "display" : "input")
     rx = derive(host ? "input" : "display")
     let legacy = Data("ready".utf8)
-    let magic = Data("TIL1".utf8)
+    // Keep the five-byte hello. Only two matching authenticated offers
+    // can change the virtual stream size. Discovery alone never selects it.
+    let tiles = Data("TIL1".utf8)
+    let uhd = Data("UHD1".utf8)
+    let magic = offer4K ? uhd : tiles
     let offer = offerRate.map { UInt8(min(120, max(60, $0))) }
     try send(offer.map { magic + Data([$0]) } ?? legacy)
     let answer = try receive(limit: 5, allowIdle: false)
@@ -234,10 +240,14 @@ final class Session {
       tileRate = Int(offer)
       reverseControl = control == 1
     } else if answer != legacy {
-      guard answer.count == 5, answer.starts(with: magic), let rate = answer.last,
+      let accepts4K = answer.starts(with: uhd)
+      guard answer.count == 5, accepts4K || answer.starts(with: tiles), let rate = answer.last,
         (60...120).contains(rate)
       else { throw Fault.invalid }
-      if let offer { tileRate = Int(min(offer, rate)) }
+      if let offer {
+        tileRate = Int(min(offer, rate))
+        if offer4K && accepts4K { virtualExtent = .fourK }
+      }
     }
   }
   private func counter(_ value: UInt64) -> Data {

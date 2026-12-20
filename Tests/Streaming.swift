@@ -119,8 +119,10 @@ func streamingTests() throws {
   precondition(!legacy.readyForInput)
   print("PASS input waits for the current capture's decode ACK or legacy send after restart")
 
-  for (a, b, want): (Int?, Int?, Int?) in [
-    (120, 60, 60), (120, 120, 120), (nil, 120, nil), (120, nil, nil), (144, 90, 90),
+  for (a, b, want, host4K, viewer4K): (Int?, Int?, Int?, Bool, Bool) in [
+    (120, 60, 60, true, true), (120, 120, 120, true, false),
+    (nil, 120, nil, false, true), (120, nil, nil, true, true),
+    (144, 90, 90, false, true), (120, 60, 60, false, false),
   ] {
     var fds: [Int32] = [-1, -1]
     precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
@@ -129,6 +131,7 @@ func streamingTests() throws {
     let first = Curve25519.KeyAgreement.PrivateKey()
     let second = Curve25519.KeyAgreement.PrivateKey()
     let done = DispatchSemaphore(value: 0)
+    let expected: DesktopExtent = host4K && viewer4K && want != nil ? .fourK : .fiveK
     let sizes = [
       4, Session.chunkBytes - 1, Session.chunkBytes, Session.chunkBytes + 1,
       Session.chunkBytes * 5 + 1,
@@ -137,8 +140,8 @@ func streamingTests() throws {
       defer { done.signal() }
       do {
         let host = try Session(
-          one, identity: first, peer: second.publicKey.rawRepresentation, host: true, offerRate: a)
-        precondition(host.tileRate == want)
+          one, identity: first, peer: second.publicKey.rawRepresentation, host: true, offerRate: a, offer4K: host4K)
+        precondition(host.tileRate == want && host.virtualExtent == expected)
         precondition(!host.nativeDisplay && host.reverseControl == nil)
         if want != nil {
           for n in sizes {
@@ -157,8 +160,8 @@ func streamingTests() throws {
       } catch { fatalError("Test host failed: \(error)") }
     }
     let viewer = try Session(
-      two, identity: second, peer: first.publicKey.rawRepresentation, host: false, offerRate: b)
-    precondition(viewer.tileRate == want)
+      two, identity: second, peer: first.publicKey.rawRepresentation, host: false, offerRate: b, offer4K: viewer4K)
+    precondition(viewer.tileRate == want && viewer.virtualExtent == expected)
     precondition(!viewer.nativeDisplay && viewer.reverseControl == nil)
     if want != nil {
       for n in sizes {
@@ -179,7 +182,8 @@ func streamingTests() throws {
   try transportStallTests()
 }
 
-func tileTests() throws {
+func tileTests(_ extent: DesktopExtent) throws {
+  let width = extent.w, height = extent.h, strideBytes = extent.pitch, frameBytes = extent.bytes
   let pitch = strideBytes + 128
   let a = UnsafeMutableRawPointer.allocate(byteCount: pitch * height, alignment: 64)
   let b = UnsafeMutableRawPointer.allocate(byteCount: pitch * height, alignment: 64)
@@ -191,8 +195,8 @@ func tileTests() throws {
     b.deallocate()
     slots.forEach { $0.deallocate() }
   }
-  let encoder = try TileEncoder()
-  let decoder = try TileDecoder(buffers: slots)
+  let encoder = try TileEncoder(pixelWidth: width, pixelHeight: height)
+  let decoder = try TileDecoder(buffers: slots, extent: extent)
   let blank = Data(count: 4)
   rejects { try decoder.decode(blank, into: 0) }
   rejects { try decoder.decode(blank, into: 5) }
@@ -224,9 +228,9 @@ func tileTests() throws {
     case 4, 5, 6, 7:
       // Diagonal drag in both directions with the source crossing tile boundaries.
       let (dx, dy) = [(209, 171), (-235, 114), (317, -133), (-135, -153)][i - 4]
-      for y in 240..<2550 {
+      for y in 240..<(height - 330) {
         memcpy(
-          current + (y + dy) * pitch + (470 + dx) * 4, reference + y * pitch + 470 * 4, 3940 * 4)
+          current + (y + dy) * pitch + (470 + dx) * 4, reference + y * pitch + 470 * 4, (width - 1180) * 4)
       }
     case 8:
       for y in 0..<(height - 37) {
@@ -273,7 +277,7 @@ func tileTests() throws {
     [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 32, 6, 255],
   ] as [[UInt8]] { rejects { try decoder.decode(Data(invalid), into: 2) } }
   print(
-    "PASS 42 byte-exact 5K frames, padded stride, large window moves, scrolling, slot recovery and malformed tiles"
+    "PASS 42 byte-exact \(extent.streamName) frames, padded stride, large window moves, scrolling, slot recovery and malformed tiles"
   )
 
   // Repeated diagonal gradients can match at many nearby offsets. Move a
@@ -295,9 +299,10 @@ func tileTests() throws {
       }
     }
   }
+  let right = width - windowWidth, bottom = height - windowHeight
   let offsets = [
     (0, 0), (74, 0), (148, 0), (222, 0), (396, 128), (322, 128),
-    (248, 128), (332, 214), (680, 302), (1250, 724), (2240, 1120), (2166, 1120),
+    (248, 128), (332, 214), (680, 302), (right / 2, bottom / 2), (right, bottom), (right - 74, bottom),
   ]
   var reused = 0
   for (i, point) in offsets.enumerated() {
@@ -325,5 +330,5 @@ func tileTests() throws {
   }
   print("Gradient moves below 250 KB", reused, "of", offsets.count - 1)
   precondition(reused >= 9)
-  print("PASS repeated gradients across the 5K desktop, including all four edges")
+  print("PASS repeated gradients across the \(extent.streamName) desktop, including all four edges")
 }
