@@ -4,15 +4,15 @@
     <title>Tidalock</title>
     <sparkle:bundleIdentifier>com.melonamin.tidalock</sparkle:bundleIdentifier>
     <item>
-      <title>Tidalock 0.3.0</title>
-      <sparkle:version>7</sparkle:version>
-      <sparkle:shortVersionString>0.3.0</sparkle:shortVersionString>
+      <title>Tidalock 0.4.0</title>
+      <sparkle:version>8</sparkle:version>
+      <sparkle:shortVersionString>0.4.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/amebalabs/tidalock/releases/download/v0.3.0/Tidalock.zip" length="2291222" type="application/octet-stream" sparkle:edSignature="mWxpbo/gocO4FIgRK2r+muXmr0nzCcLImb+EYy1jjEsb24UAZ/uvBcp95cMrsqh/R1N8Hq3ndE4te/Aodw4aDw=="/>
+      <enclosure url="https://github.com/amebalabs/tidalock/releases/download/v0.4.0/Tidalock.zip" length="2314291" type="application/octet-stream" sparkle:edSignature="E/KsX/aOmXUFd5RB9RZ+RmI42fev/rbWDm/raw0ECAhvjJcKjUWvubCz5nZUQpVwOCehPM+GV59bdyAzGmkTDA=="/>
     </item>
   </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: ke4YMy7je7L38AchuJ7XoakTymjBjEgpZi631vtf1uvonNWmJPEQ4dNvT1Cd/ZNzh69wltY7LgsNkxyAGuGWAw==
+edSignature: Z70Dwhtj3JdSp4j4Tr59L/8Pd8McNOsTTlm3OVOtYdJMXYZXPbvqVUYhaNVZTcFammTEsdhxHgZzAqqvA4wvAA==
 length: 771
 -->
