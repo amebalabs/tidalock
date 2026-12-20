@@ -37,6 +37,7 @@ enum Fault: String, Error, LocalizedError {
   case closed = "The other Mac disconnected or stopped responding."
   case invalid = "The received data failed validation. Start a new session."
   case unavailable = "This Mac couldn’t allocate the display buffers."
+  case audioUnavailable = "System audio capture or playback is unavailable."
   case busy = "Another session is already listening."
   var errorDescription: String? { rawValue }
 }

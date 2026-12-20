@@ -26,7 +26,7 @@ final class PCMQueue {
   let ring: OpaquePointer
   let format: PCMFormat
   init(_ format: PCMFormat) throws {
-    guard let ring = AudioRingCreate() else { throw Fault.unavailable }
+    guard let ring = AudioRingCreate() else { throw Fault.audioUnavailable }
     self.ring = ring
     self.format = format
   }
@@ -52,10 +52,13 @@ final class PCMQueue {
 // Smooth queue depth over many device callbacks. Correct small differences
 // between hardware clocks at playback only, leaving transmitted samples intact.
 struct AudioClock {
-  private var average = 2.0
+  // A 512-frame device callback at 44.1 kHz spans more than one packet.
+  // Allow for two callbacks and scheduling jitter before starting playback.
+  static let targetBlocks: UInt32 = 3
+  private var average = Double(targetBlocks)
   mutating func update(blocks: Double) -> Float {
     average += (blocks - average) * 0.02
-    let error = average - 2
+    let error = average - Double(Self.targetBlocks)
     guard abs(error) > 0.3 else { return 1 }
     return Float(1 + max(-0.002, min(0.002, error * 0.001)))
   }
@@ -92,7 +95,7 @@ final class SystemAudioTap {
     try check(AudioObjectGetPropertyData(device, &address, 0, nil, &size, &format))
     guard format.mFormatID == kAudioFormatLinearPCM, format.mChannelsPerFrame == 2,
       format.mFormatFlags & kAudioFormatFlagIsFloat != 0, format.mBitsPerChannel == 32
-    else { throw Fault.unavailable }
+    else { throw Fault.audioUnavailable }
     let queue = try PCMQueue(PCMFormat(rate: Int(format.mSampleRate)))
     try check(AudioDeviceCreateIOProcIDWithBlock(&io, device, nil) { _, input, _, _, _ in
       AudioCaptureInput(queue.ring, input)
@@ -104,7 +107,7 @@ final class SystemAudioTap {
   private func check(_ status: OSStatus) throws {
     guard status == noErr else {
       Logger().error("System audio setup failed (\(status, privacy: .public))")
-      throw Fault.unavailable
+      throw Fault.audioUnavailable
     }
   }
 
@@ -132,9 +135,10 @@ final class AudioPlayback {
     let queue = try PCMQueue(format)
     self.queue = queue
     guard let stereo = AVAudioFormat(standardFormatWithSampleRate: Double(format.rate), channels: 2)
-    else { throw Fault.unavailable }
+    else { throw Fault.audioUnavailable }
+    let target = format.frames * AudioClock.targetBlocks
     let source = AVAudioSourceNode(format: stereo) { silence, _, frames, output in
-      silence.pointee = ObjCBool(!AudioRenderStereo(queue.ring, output, frames, format.frames * 2))
+      silence.pointee = ObjCBool(!AudioRenderStereo(queue.ring, output, frames, target))
       return noErr
     }
     engine.attach(source)
@@ -146,7 +150,7 @@ final class AudioPlayback {
   }
 
   func play(_ packet: Data) throws {
-    guard engine.isRunning else { throw Fault.unavailable }
+    guard engine.isRunning else { throw Fault.audioUnavailable }
     try queue.enqueue(packet)
     let rate = clock.update(blocks: Double(AudioQueued(queue.ring)) / Double(queue.format.frames))
     count += 1

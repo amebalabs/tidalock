@@ -119,6 +119,18 @@ Plain swipes stay local. Choose **Without ⌘ Held** to reverse this, or **Never
 
 </details>
 
+### Listen to the shared Mac
+
+Audio is off by default. Both Macs need a build that supports audio.
+
+1. On the shared Mac (macOS 14.2 or later), choose **Tidalock → Audio → Share System Audio**. Allow system audio capture if prompted.
+2. On the viewing Mac, turn on **Tidalock → Audio → Play Remote Audio**. Sound plays through the default output.
+3. To hear sound only on the viewing Mac, enable **Mute This Mac While Streaming** on the shared Mac.
+
+Sharing includes app sounds and notifications. The microphone stays off. Turn off either audio switch to stop sound without closing the desktop.
+
+Audio travels as encrypted, uncompressed 32-bit stereo PCM in 10 ms packets (about 3.1 Mbps at 48 kHz). The viewer can resample during playback to match its output device and keep the two clocks in sync.
+
 ## Build on macOS
 
 With Xcode Command Line Tools installed, run these commands from the repository root.
@@ -139,7 +151,7 @@ To pin an identity, run `security find-identity -v -p codesigning` and set `TIDA
 
 ## Compatibility and privacy
 
-The Mac app reuses the Direct Screen Sharing Keychain pairing to support existing installations. Forgetting it affects both apps. Run only one at a time. Linux stores its private pairing in `~/.local/state/tidalock/pair`. Never publish this file. The protocol uses UDP 49378 for discovery and TCP 49379 and 49380 for video and menu commands.
+The Mac app reuses the Direct Screen Sharing Keychain pairing to support existing installations. Forgetting it affects both apps. Run only one at a time. Linux stores its private pairing in `~/.local/state/tidalock/pair`. Never publish this file. The protocol uses UDP 49378 for discovery and TCP 49379 and 49380 for video and menu commands. Optional Mac-to-Mac audio uses TCP 49381 on the Thunderbolt Bridge.
 
 ## Releases
 

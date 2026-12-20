@@ -42,9 +42,9 @@ func audioTests() throws {
   for _ in 0..<24 { try queue.enqueue(packet) }
   precondition(render() && AudioDrops(queue.ring) > 0 && AudioQueued(queue.ring) <= format.frames)
   var clock = AudioClock()
-  precondition(clock.update(blocks: 2) == 1)
-  for _ in 0..<200 { _ = clock.update(blocks: 3) }
-  precondition(clock.update(blocks: 3) > 1)
+  precondition(clock.update(blocks: 3) == 1)
+  for _ in 0..<200 { _ = clock.update(blocks: 4) }
+  precondition(clock.update(blocks: 4) > 1)
   for _ in 0..<200 { _ = clock.update(blocks: 1) }
   precondition(clock.update(blocks: 1) < 1)
   print("PASS PCM stereo, 500 callbacks, priming, underrun, bounded latency and drift correction")
@@ -66,6 +66,30 @@ func audioTests() throws {
   }
   precondition(audible > 90)
   print("PASS offline stereo playback through AVAudioEngine")
+
+  // Reproduce 44.1 kHz capture in 512-frame bursts and a 48 kHz viewer.
+  // Deliver 10 ms packets whenever the tap has a whole packet available.
+  let native = try PCMFormat(rate: 44100)
+  let mixed = AVAudioEngine()
+  try mixed.enableManualRenderingMode(.offline, format: stereo, maximumFrameCount: 512)
+  let player = try AudioPlayback(native, engine: mixed)
+  let output = AVAudioPCMBuffer(pcmFormat: stereo, frameCapacity: 512)!
+  let samples = Data(repeating: 0, count: native.bytes)
+  var sent = 0
+  for block in 0..<12000 {
+    // Every 200 ms, simulate 5 ms of extra delivery time.
+    let elapsed = block * 512 - (block % 19 == 1 ? 240 : 0)
+    let available = (elapsed * native.rate / 48000 / 512) * 512 / Int(native.frames)
+    while sent < available {
+      try player.play(samples)
+      sent += 1
+    }
+    let status = try mixed.renderOffline(512, to: output)
+    precondition(status == .success)
+  }
+  precondition(AudioUnderruns(player.queue.ring) == 0 && AudioDrops(player.queue.ring) == 0)
+  print("PASS 128 seconds of 44.1 kHz capture bursts rendered at 48 kHz without underruns")
+
   let host = Curve25519.KeyAgreement.PrivateKey()
   let viewer = Curve25519.KeyAgreement.PrivateKey()
   func sockets() -> (Wire, Wire) {
@@ -106,4 +130,25 @@ func audioTests() throws {
   let message = try video.receive(limit: 1)
   precondition(message == Data([1]) && done.wait(timeout: .now() + 3) == .success)
   print("PASS 200 authenticated lossless audio packets and independent video after audio stop")
+
+  // A second display connection between the same Macs must not accept audio
+  // belonging to the previous display session.
+  let (e, f) = sockets(), (g, h) = sockets()
+  DispatchQueue.global().async {
+    defer { done.signal() }
+    do {
+      let other = try Session(e, identity: host, peer: viewer.publicKey.rawRepresentation, host: true)
+      rejects {
+        _ = try Session(g, identity: host, peer: viewer.publicKey.rawRepresentation,
+                        host: true, audioFor: other)
+      }
+    } catch { fatalError("Second display setup failed: \(error)") }
+  }
+  _ = try Session(f, identity: viewer, peer: host.publicKey.rawRepresentation, host: false)
+  rejects {
+    _ = try Session(h, identity: viewer, peer: host.publicKey.rawRepresentation,
+                    host: false, audioFor: video)
+  }
+  precondition(done.wait(timeout: .now() + 3) == .success)
+  print("PASS audio is scoped to the current display session")
 }

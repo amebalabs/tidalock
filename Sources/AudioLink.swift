@@ -1,5 +1,4 @@
 import AppKit
-import CryptoKit
 import OSLog
 
 // Only the current, approved Mac display session may start an audio channel.
@@ -53,7 +52,11 @@ final class AudioLink {
     guard connection == nil, ProcessInfo.processInfo.systemUptime >= retryAfter else { return }
     guard let current = app.discovery.peer, current.ip == peer.ip,
       current.info.key == pair.remoteKey, current.info.audio == true
-    else { status = "Waiting for audio on the other Mac"; return }
+    else {
+      listener = nil
+      status = "Waiting for audio on the other Mac"
+      return
+    }
 
     var accepted: Wire?
     if sharing {
@@ -138,24 +141,9 @@ final class AudioLink {
     let playback = try AudioPlayback(format)
     try link.send(Session.decoded)
     ready(format)
-    let diagnostics = CommandLine.arguments.contains("--audio-test")
-    var packets = 0, signal = false
     while true {
       let packet = try link.receive(limit: format.bytes, allowIdle: false)
-      if !packet.isEmpty {
-        try playback.play(packet)
-        if diagnostics {
-          packets += 1
-          if !signal && packet.withUnsafeBytes({ $0.bindMemory(to: Float.self).contains { abs($0) > 0.0001 } }) {
-            signal = true
-            Logger().notice("Audio test signal received")
-          }
-          if packets % 500 == 0 {
-            let ring = playback.queue.ring
-            Logger().notice("Audio test packets \(packets,privacy:.public), queued \(AudioQueued(ring),privacy:.public), underruns \(AudioUnderruns(ring),privacy:.public), drops \(AudioDrops(ring),privacy:.public)")
-          }
-        }
-      }
+      if !packet.isEmpty { try playback.play(packet) }
       try link.send(Session.decoded)
     }
   }
