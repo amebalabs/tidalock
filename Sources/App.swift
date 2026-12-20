@@ -57,6 +57,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     defer: false)
   let stack = NSStackView()
   let discovery = Discovery()
+  let audio = AudioLink()
   let desktopMenu = DesktopMenu()
   let scalePanel = ScalePanel()
   var role = UserDefaults.standard.string(forKey: "role").flatMap(Role.init(rawValue:))
@@ -449,6 +450,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   @objc func sessionInactiveNow() {
     sessionInactive = true
+    audio.stop()
     host?.releaseInput()
     viewer?.resignControl()
   }
@@ -490,7 +492,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     guard !blocked, !choosing, let role else { return }
     if Date().timeIntervalSince(checkedAt) > 0.75 { refreshAccess() }
     let wasAvailable = discovery.available
-    do { try discovery.poll(role, ready: !configuring && !recovery.paused) } catch {
+    let ready = !configuring && !recovery.paused
+    let audioEnabled = pairing != nil && ready && !sessionInactive && !sleeping
+      && UserDefaults.standard.bool(forKey: role == .secondary ? AudioLink.share : AudioLink.play)
+    do { try discovery.poll(role, ready: ready, audio: audioEnabled) } catch {
       discovery.reset()
       // Discovery finds new peers. A bridge address or listener can be
       // temporarily unavailable while the bound TCP stream is still healthy.
@@ -505,6 +510,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if !idle {
       restoreViewerMode()
       host?.checkCapture()
+      audio.poll(self)
       viewer?.checkShortcutAccess()
       viewer?.reportActivity(away: viewerAway)
       // TCP keepalives detect a lost cable even when the desktop is still.
@@ -712,6 +718,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if let sessionActivity { ProcessInfo.processInfo.endActivity(sessionActivity) }
     sessionActivity = nil
     let old = active
+    audio.stop()
     active = nil
     old?.wire.stop()
     let reconnecting = pairing != nil && !recovery.paused
@@ -760,6 +767,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
   func applicationWillTerminate(_ note: Notification) {
+    audio.stop()
     desktopMenu.reset()
     generation += 1
     active?.wire.stop()

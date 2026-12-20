@@ -28,6 +28,7 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
   private var tiles: TileEncoder?
   private var reference: CVPixelBuffer?
   private let mailbox: CaptureMailbox<CVPixelBuffer>
+  var readyForAudio: Bool { mailbox.readyForInput }
   var stalled: Bool { mailbox.stalled() }
   private let sender = DispatchQueue(label: "display.send", qos: .userInteractive)
   // Written exclusively on the serial capture callback queue.

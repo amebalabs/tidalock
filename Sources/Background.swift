@@ -74,6 +74,7 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
       }
     }
     if canScale { add("Virtual Display Settings…", #selector(showScalePanel)) }
+    audioMenu(menu)
     if pairing != nil {
       add(recovery.paused ? "Resume" : "Pause", #selector(togglePause))
       add("Forget Computer…", #selector(forget))
@@ -215,6 +216,9 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
     do { try store.remove() } catch {
       keychainError()
       return
+    }
+    for key in [AudioLink.share, AudioLink.play, AudioLink.mute] {
+      UserDefaults.standard.removeObject(forKey: key)
     }
     for binding in DesktopBinding.allCases {
       UserDefaults.standard.removeObject(forKey: binding.rawValue)

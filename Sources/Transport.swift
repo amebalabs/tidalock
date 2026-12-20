@@ -189,6 +189,7 @@ final class Wire {
 final class Session {
   let wire: Wire
   let tx: SymmetricKey, rx: SymmetricKey
+  private let challenges: Data
   private var sent: UInt64 = 0, received: UInt64 = 0
   // A nil rate selects the 0.2 wire format. Only switch after *both* ends
   // authenticate support, even if an outdated discovery packet is received.
@@ -198,7 +199,7 @@ final class Session {
   private(set) var reverseControl: Bool?
   init(
     _ wire: Wire, identity: Curve25519.KeyAgreement.PrivateKey, peer: Data, host: Bool,
-    offerRate: Int? = nil, offer4K: Bool = false, menu: Bool = false
+    offerRate: Int? = nil, offer4K: Bool = false, menu: Bool = false, audioFor video: Session? = nil
   ) throws {
     self.wire = wire
     // One relative kernel timeout covers authentication and partial reads,
@@ -211,9 +212,12 @@ final class Session {
     let mine = randomData(32)
     try wire.send(mine)
     let theirs = try wire.readExactly(32)
-    var context = Data((menu ? "DSM1" : "DSS4").utf8)
+    challenges = host ? mine + theirs : theirs + mine
+    var context = Data((video != nil ? "DSA1" : menu ? "DSM1" : "DSS4").utf8)
+    // Bind this optional channel to the current display connection.
+    if let video { context.append(video.challenges) }
     context.append(host ? local + peer : peer + local)
-    context.append(host ? mine + theirs : theirs + mine)
+    context.append(challenges)
     func derive(_ role: String) -> SymmetricKey {
       shared.hkdfDerivedSymmetricKey(
         using: SHA256.self, salt: context, sharedInfo: Data(role.utf8), outputByteCount: 32)
@@ -229,7 +233,7 @@ final class Session {
     let offer = offerRate.map { UInt8(min(120, max(60, $0))) }
     try send(offer.map { magic + Data([$0]) } ?? legacy)
     let answer = try receive(limit: 5, allowIdle: false)
-    if menu { guard answer == legacy else { throw Fault.invalid } }
+    if menu || video != nil { guard answer == legacy else { throw Fault.invalid } }
     // Extended roles are authenticated, never selected by UDP discovery.
     if host, let offer, answer.count == 5, answer.starts(with: Data("NAT1".utf8)),
       let rate = answer.last, (60...120).contains(rate) {
