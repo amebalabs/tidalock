@@ -46,10 +46,12 @@ final class AudioLink {
     guard let video = app.active, !app.waiting, !app.sleeping, !app.sessionInactive,
       !video.nativeDisplay, video.reverseControl == nil, let pair = app.pairing,
       let peer = app.request, peer.info.key == pair.remoteKey,
-      sharing ? app.host?.readyForAudio == true : app.viewer != nil,
+      sharing || app.viewer != nil,
       UserDefaults.standard.bool(forKey: sharing ? Self.share : Self.play)
     else { stop(); return }
     guard connection == nil, ProcessInfo.processInfo.systemUptime >= retryAfter else { return }
+    // Wait for the first decoded frame, but keep audio across capture restarts.
+    if sharing && app.host?.readyForAudio != true { return }
     guard let current = app.discovery.peer, current.ip == peer.ip,
       current.info.key == pair.remoteKey, current.info.audio == true
     else {
@@ -74,20 +76,22 @@ final class AudioLink {
     connection = attempt
     status = "Connecting audio…"
     worker.async {
+      var unsupportedRate = false
       defer {
         attempt.stop()
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [unsupportedRate] in
           guard self.connection === attempt else { return }
           self.connection = nil
-          self.retryAfter = ProcessInfo.processInfo.systemUptime + 1
-          self.status = "Audio interrupted · Retrying…"
+          if unsupportedRate { self.listener = nil }
+          self.retryAfter = ProcessInfo.processInfo.systemUptime + (unsupportedRate ? 15 : 1)
+          self.status = unsupportedRate
+            ? Fault.unsupportedAudioRate.rawValue : "Audio interrupted · Retrying…"
         }
       }
       do {
         let wire = try incoming ?? Wire.connect(peer.ip, listen: false, port: Self.port)
         try attempt.attach(wire)
         let link = try Session(wire, identity: identity, peer: peer.info.key, host: sharing, audioFor: video)
-        try wire.readTimeout(milliseconds: 2000)
         let ready: (PCMFormat) -> Void = { format in
           Logger().notice("Lossless stereo connected at \(format.rate, privacy: .public) Hz")
           DispatchQueue.main.async {
@@ -101,6 +105,7 @@ final class AudioLink {
           try Self.receive(link, ready: ready)
         }
       } catch {
+        unsupportedRate = (error as? Fault) == .unsupportedAudioRate
         Logger().info("Audio channel stopped: \(error.localizedDescription, privacy: .public)")
       }
     }
@@ -110,9 +115,12 @@ final class AudioLink {
   private static func transmit(_ link: Session, mute: Bool, ready: (PCMFormat) -> Void) throws {
     let tap = SystemAudioTap()
     defer { tap.stop() }
-    let queue = try tap.start(mute: mute)
+    let queue = try tap.prepare(mute: mute)
     try link.send(queue.format.header)
     guard try link.receive(limit: 1, allowIdle: false) == Session.decoded else { throw Fault.invalid }
+    // Starting the device can mute local speakers. Wait for a working viewer.
+    try link.wire.readTimeout(milliseconds: 2000)
+    try tap.start()
     ready(queue.format)
     var data = Data(count: queue.format.bytes)
     var last = FrameRate.time
@@ -139,6 +147,7 @@ final class AudioLink {
   private static func receive(_ link: Session, ready: (PCMFormat) -> Void) throws {
     let format = try PCMFormat(header: link.receive(limit: 8, allowIdle: false))
     let playback = try AudioPlayback(format)
+    try link.wire.readTimeout(milliseconds: 2000)
     try link.send(Session.decoded)
     ready(format)
     while true {
@@ -151,7 +160,8 @@ final class AudioLink {
 
 extension Controller {
   func audioMenu(_ parent: NSMenu) {
-    guard let role, pairing != nil, active?.reverseControl == nil,
+    guard let role, pairing != nil, !desktopMenu.connected, request?.info.adaptive != true,
+      active?.reverseControl == nil,
       active?.nativeDisplay != true else { return }
     let menu = parent.submenu("Audio")
     func option(_ title: String, _ key: String) -> NSMenuItem {

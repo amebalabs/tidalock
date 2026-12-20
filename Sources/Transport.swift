@@ -38,6 +38,7 @@ enum Fault: String, Error, LocalizedError {
   case invalid = "The received data failed validation. Start a new session."
   case unavailable = "This Mac couldn’t allocate the display buffers."
   case audioUnavailable = "System audio capture or playback is unavailable."
+  case unsupportedAudioRate = "Unsupported sample rate. Choose 44.1, 48, 88.2 or 96 kHz."
   case busy = "Another session is already listening."
   var errorDescription: String? { rawValue }
 }

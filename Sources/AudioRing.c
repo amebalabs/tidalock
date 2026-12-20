@@ -8,6 +8,7 @@
 enum { Capacity = 8192, Mask = Capacity - 1 };
 struct AudioRing {
   _Atomic uint32_t write, read, underruns, drops;
+  uint32_t waiting, starved;
   bool primed;
   float pcm[Capacity][2];
 };
@@ -91,8 +92,18 @@ bool AudioRenderStereo(AudioRing *r, AudioBufferList *output, uint32_t n, uint32
       if (b[i].mData) memset(b[i].mData, 0, b[i].mDataByteSize);
     if (r->primed) r->underruns++;
     r->primed = false;
+    // Keep a partial callback through jitter. If capture goes quiet while
+    // keepalives continue, expire only samples that sat still for ~240 ms.
+    if (queued != r->waiting) r->starved = 0;
+    r->waiting = queued;
+    if (queued && (r->starved += n) >= 8 * target) {
+      r->read += queued;
+      r->drops++;
+      r->starved = r->waiting = 0;
+    }
     return false;
   }
+  r->starved = r->waiting = 0;
   r->primed = true;
   uint32_t pos = r->read;
   float *left = b[0].mData, *right = b[1].mData;

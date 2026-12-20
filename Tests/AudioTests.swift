@@ -5,6 +5,16 @@ import Foundation
 func audioTests() throws {
   let format = try PCMFormat(rate: 48000)
   precondition(format.bytes == 3840)
+  for rate in [44100, 48000, 88200, 96000] {
+    let capture = try PCMFormat(captureRate: Double(rate))
+    precondition(capture.rate == rate)
+  }
+  for rate in [192000.0, 48000.5, Double.nan] {
+    do {
+      _ = try PCMFormat(captureRate: rate)
+      fatalError("Expected unsupported capture rate")
+    } catch Fault.unsupportedAudioRate {}
+  }
   rejects { _ = try PCMFormat(rate: 0) }
   rejects { _ = try PCMFormat(header: Data("PCM1".utf8)) }
   rejects { _ = try PCMFormat(header: Data(repeating: 1, count: 8)) }
@@ -48,6 +58,23 @@ func audioTests() throws {
   for _ in 0..<200 { _ = clock.update(blocks: 1) }
   precondition(clock.update(blocks: 1) < 1)
   print("PASS PCM stereo, 500 callbacks, priming, underrun, bounded latency and drift correction")
+
+  // A 512-frame output callback leaves 416 frames after two reads at 48 kHz.
+  let gap = try PCMQueue(format)
+  let device = AVAudioPCMBuffer(pcmFormat: stereo, frameCapacity: 512)!
+  device.frameLength = 512
+  func renderDevice() -> Bool {
+    AudioRenderStereo(gap.ring, device.mutableAudioBufferList, 512, format.frames * AudioClock.targetBlocks)
+  }
+  for _ in 0..<3 { try gap.enqueue(packet) }
+  precondition(renderDevice() && renderDevice())
+  for _ in 0..<6 { precondition(!renderDevice()) }
+  precondition(AudioQueued(gap.ring) == 416 && AudioDrops(gap.ring) == 0)
+  for _ in 0..<20 { precondition(!renderDevice()) }
+  precondition(AudioQueued(gap.ring) == 0 && AudioDrops(gap.ring) == 1)
+  for _ in 0..<3 { try gap.enqueue(Data(count: format.bytes)) }
+  precondition(renderDevice() && device.floatChannelData![0][1] == 0)
+  print("PASS short audio gaps retain samples and prolonged gaps discard stale audio")
 
   // Render through the actual source node, varispeed unit and mixer without
   // opening a device or making any sound.

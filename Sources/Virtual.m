@@ -79,7 +79,7 @@ CGDirectDisplayID makeVirtualDisplay(unsigned int refreshRate,
     return 0;
   CGVirtualDisplayDescriptor *d =
       [NSClassFromString(@"CGVirtualDisplayDescriptor") new];
-  d.name = @"Tidalock 5K";
+  d.name = @"Tidalock";
   d.queue = dispatch_get_main_queue();
   d.vendorID = vendor;
   d.productID = product;

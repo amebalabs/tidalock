@@ -16,6 +16,12 @@ struct PCMFormat {
     self.rate = rate
   }
 
+  init(captureRate: Double) throws {
+    guard let rate = Int(exactly: captureRate), let format = try? PCMFormat(rate: rate)
+    else { throw Fault.unsupportedAudioRate }
+    self = format
+  }
+
   init(header: Data) throws {
     guard header.count == 8, header.starts(with: "PCM1".utf8) else { throw Fault.invalid }
     try self.init(rate: header.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset: 4, as: UInt32.self).bigEndian) })
@@ -70,7 +76,7 @@ final class SystemAudioTap {
   private var device: AudioObjectID = 0
   private var io: AudioDeviceIOProcID?
 
-  func start(mute: Bool) throws -> PCMQueue {
+  func prepare(mute: Bool) throws -> PCMQueue {
     let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
     description.name = "Tidalock System Audio"
     description.isPrivate = true
@@ -96,12 +102,16 @@ final class SystemAudioTap {
     guard format.mFormatID == kAudioFormatLinearPCM, format.mChannelsPerFrame == 2,
       format.mFormatFlags & kAudioFormatFlagIsFloat != 0, format.mBitsPerChannel == 32
     else { throw Fault.audioUnavailable }
-    let queue = try PCMQueue(PCMFormat(rate: Int(format.mSampleRate)))
+    let queue = try PCMQueue(PCMFormat(captureRate: format.mSampleRate))
     try check(AudioDeviceCreateIOProcIDWithBlock(&io, device, nil) { _, input, _, _, _ in
       AudioCaptureInput(queue.ring, input)
     })
-    try check(AudioDeviceStart(device, io))
     return queue
+  }
+
+  func start() throws {
+    guard let io else { throw Fault.audioUnavailable }
+    try check(AudioDeviceStart(device, io))
   }
 
   private func check(_ status: OSStatus) throws {

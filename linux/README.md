@@ -27,7 +27,7 @@ If macOS blocks broadcast discovery, add `--peer 169.254.10.2` to any command be
 | `tidalock --reverse` | Omarchy in a Mac window with keyboard and pointer control |
 | `tidalock --reverse-view-only` | Omarchy in a Mac window without remote input |
 
-Close the current viewer before changing directions. Keep the MacBook open for native capture. The encoder accepts backing resolutions up to 5120 × 2880. Reconnect after changing display modes. Tidalock 5K can be retained briefly for reconnection after virtual sessions. Switching to native or reverse releases it.
+Close the current viewer before changing directions. Keep the MacBook open for native capture. The encoder accepts backing resolutions up to 5120 × 2880. Reconnect after changing display modes. Tidalock can retain the virtual display briefly for reconnection. Switching to native or reverse releases it.
 
 ### Headless Omarchy
 
