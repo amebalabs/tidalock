@@ -208,6 +208,9 @@ final class Viewer: NSObject, NSWindowDelegate {
   static var targetScreen: NSScreen? {
     NSScreen.screens.first(where: { $0.localizedName.contains("Studio Display") }) ?? NSScreen.main
   }
+  static func screenID(_ screen: NSScreen?) -> CGDirectDisplayID? {
+    (screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+  }
   static func prefers4K(_ screen: NSScreen?) -> Bool {
     guard let screen else { return false }
     return DesktopExtent.matches4K(points: screen.frame.size, scale: screen.backingScaleFactor)
@@ -222,8 +225,7 @@ final class Viewer: NSObject, NSWindowDelegate {
     let w = Int(points.width * factor) * scale
     let h = Int(points.height * factor) * scale
     guard w >= 320, h >= 320 else { return nil }
-    let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-    let refresh = id.flatMap { CGDisplayCopyDisplayMode($0.uint32Value)?.refreshRate } ?? 0
+    let refresh = screenID(screen).flatMap { CGDisplayCopyDisplayMode($0)?.refreshRate } ?? 0
     let rate = refresh > 0 ? Int(refresh.rounded()) : screen.maximumFramesPerSecond
     return Data("MODE".utf8) + Data([UInt8(w >> 8), UInt8(w & 255), UInt8(h >> 8),
       UInt8(h & 255), UInt8(scale), UInt8(rate > 0 ? min(120, max(24, rate)) : 60)])
@@ -240,14 +242,15 @@ final class Viewer: NSObject, NSWindowDelegate {
   let win: NSWindow
   let surface = Surface(frame: NSRect(x: 0, y: 0, width: 960, height: 540))
   init(_ session: Session, control: Bool, reusing window: NSWindow? = nil, displayMode: Data? = nil,
-       physicalKeys: Bool = false) throws {
+       physicalKeys: Bool = false, screenID: CGDirectDisplayID? = nil) throws {
     supportsPassthrough = control && session.reverseControl == true && physicalKeys
+    let target = screenID.flatMap { id in NSScreen.screens.first { Self.screenID($0) == id } }
     win =
       window
       ?? NSWindow(
         contentRect: surface.bounds, styleMask: [.titled, .closable, .resizable, .miniaturizable],
         backing: .buffered, defer: false,
-        screen: Self.targetScreen)
+        screen: target ?? Self.targetScreen)
     super.init()
     try surface.setup()
     surface.resuming = window != nil

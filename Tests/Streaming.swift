@@ -197,6 +197,21 @@ func tileTests(_ extent: DesktopExtent) throws {
   }
   let encoder = try TileEncoder(pixelWidth: width, pixelHeight: height)
   let decoder = try TileDecoder(buffers: slots, extent: extent)
+  // A packed 4K frame ends in a 48-line tile row. Exercise the contiguous
+  // comparison with exact-size allocations before testing padded captures.
+  if extent == .fourK {
+    let first = DSSImage(pixels: slots[0].baseAddress, pitch: strideBytes)
+    let next = DSSImage(pixels: slots[1].baseAddress, pitch: strideBytes)
+    slots[0].initializeMemory(as: UInt8.self, repeating: 0)
+    slots[1].initializeMemory(as: UInt8.self, repeating: 0)
+    let same = try encoder.encode(next, previous: first, damage: .full)
+    precondition(same.count == 4)
+    slots[1][frameBytes - 4] = 255
+    let edge = Data(try encoder.encode(next, previous: first, damage: .full))
+    precondition(edge.count == 16 && edge[12] == 255)
+    precondition(Int(edge[4]) + Int(edge[5]) * 256 == 33 * Int(DSSColumns) + 29)
+    precondition(Array(edge[8..<12]) == [127, 47, 1, 1])
+  }
   let blank = Data(count: 4)
   rejects { try decoder.decode(blank, into: 0) }
   rejects { try decoder.decode(blank, into: 5) }

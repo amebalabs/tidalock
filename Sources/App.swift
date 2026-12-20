@@ -562,6 +562,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let token = generation
     let identity = discovery.identity
     let screen = incoming == nil ? (reconnectWindow?.screen ?? Viewer.targetScreen) : nil
+    // Pairing can outlast a change of focus. Keep the display we negotiated.
+    let screenID = Viewer.screenID(screen)
     let rate = incoming == nil ? screen?.maximumFramesPerSecond ?? 60 : 120
     let offer4K = peer.info.uhd == true && (incoming != nil || Viewer.prefers4K(screen))
     let offer = peer.info.tiles == 1 ? rate : nil
@@ -584,7 +586,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
           if incoming != nil {
             self.ask(peer, session)
           } else {
-            self.waitForApproval(peer, session)
+            self.waitForApproval(peer, session, screenID: screenID)
           }
         }
       } catch {
@@ -671,7 +673,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     host = Host(session: session, control: control)
     host?.run()
   }
-  func waitForApproval(_ peer: Peer, _ session: Session) {
+  func waitForApproval(_ peer: Peer, _ session: Session, screenID: CGDirectDisplayID?) {
     heading(
       pairing == nil ? "Waiting for approval" : "Reconnecting…",
       pairing == nil ? "Click Pair & Allow on \(peer.info.name)." : peer.info.name,
@@ -688,7 +690,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
           self.row([self.button("Cancel", #selector(self.cancel))])
           do {
             self.viewer = try Viewer(
-              session, control: answer == Data([1]), reusing: self.reconnectWindow)
+              session, control: answer == Data([1]), reusing: self.reconnectWindow,
+              screenID: screenID)
             self.reconnectWindow = nil
             self.reconnectDeadline = nil
           } catch {

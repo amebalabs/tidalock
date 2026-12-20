@@ -97,7 +97,7 @@ Click inside the viewer to send shortcuts like **⌘W** to the shared Mac. Open 
 
 <img src="docs/remote-desktops.png" width="268" alt="Remote Desktops menu set to send swipes while Command is held">
 
-Under **Send Swipes to Remote Mac**, choose **With ⌘ Held** and allow Accessibility. Keep the pointer over the viewer and hold ⌘ before swiping.
+Remote swipes are off by default. Under **Send Swipes to Remote Mac**, choose **With ⌘ Held** and allow Accessibility. Keep the pointer over the viewer and hold ⌘ before swiping.
 
 | Gesture | On the shared Mac |
 | --- | --- |
@@ -105,7 +105,7 @@ Under **Send Swipes to Remote Mac**, choose **With ⌘ Held** and allow Accessib
 | ⌘ + swipe up | Open Mission Control |
 | ⌘ + swipe down | Show the current app’s windows |
 
-Plain swipes stay local. Choose **Without ⌘ Held** to reverse this, or **Never** (default) to keep all swipes local.
+Plain swipes stay local. Choose **Without ⌘ Held** to reverse this, or **Never** to keep all swipes local.
 
 <details>
 <summary>Shortcut, gesture and display tips</summary>
@@ -113,8 +113,8 @@ Plain swipes stay local. Choose **Without ⌘ Held** to reverse this, or **Never
 - In full screen, move the pointer to the top edge to reveal the viewer’s menu bar. Use **Window → Close** to close the viewer locally. View-only sessions keep input local.
 - The viewing Mac needs Accessibility for system shortcuts and remote swipes. Toggle **Send System Shortcuts to Remote Mac** from the Tidalock menu bar icon. macOS reserves some shortcuts.
 - Enable the gestures in **Trackpad → More Gestures**. Swipe forwarding uses undocumented macOS events. The menu commands work even with swipes off.
-- Tidalock sends Control-arrow shortcuts by default. If the shared Mac uses F12 for Mission Control or Control-Option-←/→ for Spaces, choose those options under **Remote Desktops → Shared Mac Shortcuts**.
-- Tidalock remembers the display settings. **Default** (2560 × 1440) gives a direct pixel match. Other sizes require resampling. If a size is unavailable, Tidalock tries Default. Manual display changes take precedence for the session. Mirrored layouts stay unchanged.
+- Swipes send Control-arrow shortcuts. If the shared Mac uses F12 for Mission Control or Control-Option-←/→ for Spaces, select the matching options on the viewing Mac under **Remote Desktops → Shared Mac Shortcuts**.
+- **Native 2×** matches the stream pixel for pixel at **Larger Text** (1920 × 1080) on 4K and **Default** (2560 × 1440) on 5K. If a size is unavailable, Tidalock tries Default. Manual display changes take precedence for the session. Mirrored layouts stay unchanged.
 - After sleep, wake or unlock the shared Mac. Tidalock waits for the displays to settle and retries interrupted capture.
 
 </details>
