@@ -15,6 +15,7 @@ struct DesktopExtent: Equatable {
   var rows: Int { (h + 63) / 64 }
   var bytes: Int { pitch * h }
   var packetLimit: Int { 4 + w * h * 4 + rows * ((w + 127) / 128) * 8 }
+  static let fourK = DesktopExtent(w: 3840, h: 2160)
   static let fiveK = DesktopExtent(w: 5120, h: 2880)
   private init(w: Int, h: Int) { self.w = w; self.h = h }
   init(header: Data) throws {
@@ -36,6 +37,8 @@ enum Fault: String, Error, LocalizedError {
   case closed = "The other Mac disconnected or stopped responding."
   case invalid = "The received data failed validation. Start a new session."
   case unavailable = "This Mac couldn’t allocate the display buffers."
+  case audioUnavailable = "System audio capture or playback is unavailable."
+  case unsupportedAudioRate = "Unsupported sample rate. Choose 44.1, 48, 88.2 or 96 kHz."
   case busy = "Another session is already listening."
   var errorDescription: String? { rawValue }
 }
@@ -188,15 +191,17 @@ final class Wire {
 final class Session {
   let wire: Wire
   let tx: SymmetricKey, rx: SymmetricKey
+  private let challenges: Data
   private var sent: UInt64 = 0, received: UInt64 = 0
   // A nil rate selects the 0.2 wire format. Only switch after *both* ends
   // authenticate support, even if an outdated discovery packet is received.
   private(set) var tileRate: Int?
+  private(set) var virtualExtent = DesktopExtent.fiveK
   private(set) var nativeDisplay = false
   private(set) var reverseControl: Bool?
   init(
     _ wire: Wire, identity: Curve25519.KeyAgreement.PrivateKey, peer: Data, host: Bool,
-    offerRate: Int? = nil, menu: Bool = false
+    offerRate: Int? = nil, offer4K: Bool = false, menu: Bool = false, audioFor video: Session? = nil
   ) throws {
     self.wire = wire
     // One relative kernel timeout covers authentication and partial reads,
@@ -209,9 +214,12 @@ final class Session {
     let mine = randomData(32)
     try wire.send(mine)
     let theirs = try wire.readExactly(32)
-    var context = Data((menu ? "DSM1" : "DSS4").utf8)
+    challenges = host ? mine + theirs : theirs + mine
+    var context = Data((video != nil ? "DSA1" : menu ? "DSM1" : "DSS4").utf8)
+    // Bind this optional channel to the current display connection.
+    if let video { context.append(video.challenges) }
     context.append(host ? local + peer : peer + local)
-    context.append(host ? mine + theirs : theirs + mine)
+    context.append(challenges)
     func derive(_ role: String) -> SymmetricKey {
       shared.hkdfDerivedSymmetricKey(
         using: SHA256.self, salt: context, sharedInfo: Data(role.utf8), outputByteCount: 32)
@@ -219,11 +227,15 @@ final class Session {
     tx = derive(host ? "display" : "input")
     rx = derive(host ? "input" : "display")
     let legacy = Data("ready".utf8)
-    let magic = Data("TIL1".utf8)
+    // Keep the five-byte hello. Only two matching authenticated offers
+    // can change the virtual stream size. Discovery alone never selects it.
+    let tiles = Data("TIL1".utf8)
+    let uhd = Data("UHD1".utf8)
+    let magic = offer4K ? uhd : tiles
     let offer = offerRate.map { UInt8(min(120, max(60, $0))) }
     try send(offer.map { magic + Data([$0]) } ?? legacy)
     let answer = try receive(limit: 5, allowIdle: false)
-    if menu { guard answer == legacy else { throw Fault.invalid } }
+    if menu || video != nil { guard answer == legacy else { throw Fault.invalid } }
     // Extended roles are authenticated, never selected by UDP discovery.
     if host, let offer, answer.count == 5, answer.starts(with: Data("NAT1".utf8)),
       let rate = answer.last, (60...120).contains(rate) {
@@ -234,10 +246,14 @@ final class Session {
       tileRate = Int(offer)
       reverseControl = control == 1
     } else if answer != legacy {
-      guard answer.count == 5, answer.starts(with: magic), let rate = answer.last,
+      let accepts4K = answer.starts(with: uhd)
+      guard answer.count == 5, accepts4K || answer.starts(with: tiles), let rate = answer.last,
         (60...120).contains(rate)
       else { throw Fault.invalid }
-      if let offer { tileRate = Int(min(offer, rate)) }
+      if let offer {
+        tileRate = Int(min(offer, rate))
+        if offer4K && accepts4K { virtualExtent = .fourK }
+      }
     }
   }
   private func counter(_ value: UInt64) -> Data {

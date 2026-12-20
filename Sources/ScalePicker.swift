@@ -2,6 +2,7 @@ import AppKit
 
 final class ScalePicker: NSView {
   private let onSelect: (VirtualScale) -> Void
+  private var extent: DesktopExtent?
   var selected: VirtualScale {
     didSet {
       for case let button as ScaleButton in subviews {
@@ -17,7 +18,12 @@ final class ScalePicker: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.radioGroup)
     setAccessibilityLabel("Virtual display scale")
-    for (index, scale) in VirtualScale.allCases.enumerated() {
+  }
+  func configure(for extent: DesktopExtent) {
+    guard self.extent != extent else { return }
+    self.extent = extent
+    subviews.forEach { $0.removeFromSuperview() }
+    for (index, scale) in extent.presets.enumerated() {
       let button = ScaleButton(scale, index: index)
       button.target = self
       button.action = #selector(choose(_:))
@@ -36,6 +42,7 @@ final class ScalePicker: NSView {
   override func layout() {
     super.layout()
     let area = bounds.insetBy(dx: 5, dy: 8)
+    guard !subviews.isEmpty else { return }
     let width = area.width / CGFloat(subviews.count)
     for (index, button) in subviews.enumerated() {
       button.frame = NSRect(
@@ -51,7 +58,8 @@ final class ScalePicker: NSView {
     box.stroke()
     let step = (bounds.width - 10) / 5
     NSColor.separatorColor.setFill()
-    NSRect(x: bounds.midX - step / 2, y: bounds.midY - 28, width: step * 2, height: 0.5).fill()
+    let start = extent == .fourK ? step / 2 : -step / 2
+    NSRect(x: bounds.midX + start, y: bounds.midY - 28, width: step * 1.5 - start, height: 0.5).fill()
   }
 }
 
@@ -63,7 +71,7 @@ private final class ScaleButton: NSButton {
   init(_ scale: VirtualScale, index: Int) {
     self.scale = scale
     size = [12, 10, 8.5, 6, 4.5][index]
-    caption = ["Larger Text", "Default", "", "", "More Space"][index]
+    caption = scale == .standard ? "Default" : ["Larger Text", "", "", "", "More Space"][index]
     super.init(frame: .zero)
     setButtonType(.radio)
     isBordered = false

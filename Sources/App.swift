@@ -57,6 +57,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     defer: false)
   let stack = NSStackView()
   let discovery = Discovery()
+  let audio = AudioLink()
   let desktopMenu = DesktopMenu()
   let scalePanel = ScalePanel()
   var role = UserDefaults.standard.string(forKey: "role").flatMap(Role.init(rawValue:))
@@ -449,6 +450,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   @objc func sessionInactiveNow() {
     sessionInactive = true
+    audio.stop()
     host?.releaseInput()
     viewer?.resignControl()
   }
@@ -490,7 +492,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     guard !blocked, !choosing, let role else { return }
     if Date().timeIntervalSince(checkedAt) > 0.75 { refreshAccess() }
     let wasAvailable = discovery.available
-    do { try discovery.poll(role, ready: !configuring && !recovery.paused) } catch {
+    let ready = !configuring && !recovery.paused
+    let audioEnabled = pairing != nil && ready && !sessionInactive && !sleeping
+      && UserDefaults.standard.bool(forKey: role == .secondary ? AudioLink.share : AudioLink.play)
+    do { try discovery.poll(role, ready: ready, audio: audioEnabled) } catch {
       discovery.reset()
       // Discovery finds new peers. A bridge address or listener can be
       // temporarily unavailable while the bound TCP stream is still healthy.
@@ -505,6 +510,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if !idle {
       restoreViewerMode()
       host?.checkCapture()
+      audio.poll(self)
       viewer?.checkShortcutAccess()
       viewer?.reportActivity(away: viewerAway)
       // TCP keepalives detect a lost cable even when the desktop is still.
@@ -561,7 +567,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     generation += 1
     let token = generation
     let identity = discovery.identity
-    let rate = incoming == nil ? Viewer.targetScreen?.maximumFramesPerSecond ?? 60 : 120
+    let screen = incoming == nil ? (reconnectWindow?.screen ?? Viewer.targetScreen) : nil
+    // Pairing can outlast a change of focus. Keep the display we negotiated.
+    let screenID = Viewer.screenID(screen)
+    let rate = incoming == nil ? screen?.maximumFramesPerSecond ?? 60 : 120
+    let offer4K = peer.info.uhd == true && (incoming != nil || Viewer.prefers4K(screen))
     let offer = peer.info.tiles == 1 ? rate : nil
     if incoming == nil {
       heading("Connecting…", peer.info.name, model: peer.info.model)
@@ -571,7 +581,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       do {
         let wire = try incoming ?? Wire.connect(peer.ip, listen: false)
         let session = try Session(
-          wire, identity: identity, peer: peer.info.key, host: incoming != nil, offerRate: offer)
+          wire, identity: identity, peer: peer.info.key, host: incoming != nil, offerRate: offer,
+          offer4K: offer4K)
         DispatchQueue.main.async {
           guard self.generation == token else {
             wire.stop()
@@ -581,7 +592,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
           if incoming != nil {
             self.ask(peer, session)
           } else {
-            self.waitForApproval(peer, session)
+            self.waitForApproval(peer, session, screenID: screenID)
           }
         }
       } catch {
@@ -651,7 +662,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       systemSymbolName: "rectangle.on.rectangle.fill", accessibilityDescription: "Sharing screen")
     heading(
       control ? "Sharing with control" : "Sharing for viewing",
-      session.nativeDisplay ? "Sharing your built-in display." : "Sharing Tidalock 5K.",
+      session.nativeDisplay ? "Sharing your built-in display." : "Sharing Tidalock (\(session.virtualExtent.streamName)).",
       model: request?.info.model)
     var buttons = [button("Pause Sharing", #selector(togglePause))]
     if !session.nativeDisplay {
@@ -668,7 +679,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     host = Host(session: session, control: control)
     host?.run()
   }
-  func waitForApproval(_ peer: Peer, _ session: Session) {
+  func waitForApproval(_ peer: Peer, _ session: Session, screenID: CGDirectDisplayID?) {
     heading(
       pairing == nil ? "Waiting for approval" : "Reconnecting…",
       pairing == nil ? "Click Pair & Allow on \(peer.info.name)." : peer.info.name,
@@ -685,7 +696,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
           self.row([self.button("Cancel", #selector(self.cancel))])
           do {
             self.viewer = try Viewer(
-              session, control: answer == Data([1]), reusing: self.reconnectWindow)
+              session, control: answer == Data([1]), reusing: self.reconnectWindow,
+              screenID: screenID)
             self.reconnectWindow = nil
             self.reconnectDeadline = nil
           } catch {
@@ -706,6 +718,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if let sessionActivity { ProcessInfo.processInfo.endActivity(sessionActivity) }
     sessionActivity = nil
     let old = active
+    audio.stop()
     active = nil
     old?.wire.stop()
     let reconnecting = pairing != nil && !recovery.paused
@@ -754,6 +767,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
   func applicationWillTerminate(_ note: Notification) {
+    audio.stop()
     desktopMenu.reset()
     generation += 1
     active?.wire.stop()

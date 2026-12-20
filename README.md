@@ -77,13 +77,17 @@ See the [Linux guide](linux/README.md) for network configuration, firewall rules
 
 Install Tidalock on both Macs. Choose **Main Mac** on the viewing computer and **Secondary Mac** on the computer you want to control. Allow Local Network on both Macs and Screen Recording on the Secondary Mac. For remote input, also grant Accessibility there. Click **Connect** on the Main Mac and **Pair & Allow** on the Secondary Mac.
 
-The Main Mac displays a virtual 5K desktop from the Secondary Mac. Paired Macs reconnect automatically. Use **Pause** to suspend sharing.
+The Main Mac displays a virtual desktop from the Secondary Mac. Paired Macs reconnect automatically. Use **Pause** to suspend sharing.
 
 ## Mac-to-Mac display and controls
 
 ### On the shared Mac (Secondary Mac)
 
-Open **Tidalock → Virtual Display Settings…** and choose one of five Retina sizes, from **Larger Text** to **More Space**. The stream stays at 5K. Turn on **Use Tidalock as main display** to make the virtual desktop primary while connected. Tidalock restores the previous main display on disconnect when available.
+Open **Tidalock → Virtual Display Settings…** and choose one of five Retina sizes, from **Larger Text** to **More Space**. For the sharpest text in full screen, choose the size marked **Native 2×**.
+
+When both Macs support 4K streaming and the viewer’s current display mode renders at 3840 × 2160, **Larger Text** gives you a 1920 × 1080 workspace at 2×. Other modes and older peers use the 5K stream. Tidalock remembers the size separately for each stream. Reconnect after changing the viewing display to renegotiate the resolution.
+
+Turn on **Use Tidalock as main display** to make the virtual desktop primary while connected. Tidalock restores the previous main display on disconnect when available.
 
 <img src="docs/virtual-scaling.gif" width="526" alt="The five Retina sizes change the desktop workspace while the main display option stays on">
 
@@ -93,7 +97,7 @@ Click inside the viewer to send shortcuts like **⌘W** to the shared Mac. Open 
 
 <img src="docs/remote-desktops.png" width="268" alt="Remote Desktops menu set to send swipes while Command is held">
 
-Under **Send Swipes to Remote Mac**, choose **With ⌘ Held** and allow Accessibility. Keep the pointer over the viewer and hold ⌘ before swiping.
+Remote swipes are off by default. Under **Send Swipes to Remote Mac**, choose **With ⌘ Held** and allow Accessibility. Keep the pointer over the viewer and hold ⌘ before swiping.
 
 | Gesture | On the shared Mac |
 | --- | --- |
@@ -101,7 +105,7 @@ Under **Send Swipes to Remote Mac**, choose **With ⌘ Held** and allow Accessib
 | ⌘ + swipe up | Open Mission Control |
 | ⌘ + swipe down | Show the current app’s windows |
 
-Plain swipes stay local. Choose **Without ⌘ Held** to reverse this, or **Never** (default) to keep all swipes local.
+Plain swipes stay local. Choose **Without ⌘ Held** to reverse this, or **Never** to keep all swipes local.
 
 <details>
 <summary>Shortcut, gesture and display tips</summary>
@@ -109,11 +113,23 @@ Plain swipes stay local. Choose **Without ⌘ Held** to reverse this, or **Never
 - In full screen, move the pointer to the top edge to reveal the viewer’s menu bar. Use **Window → Close** to close the viewer locally. View-only sessions keep input local.
 - The viewing Mac needs Accessibility for system shortcuts and remote swipes. Toggle **Send System Shortcuts to Remote Mac** from the Tidalock menu bar icon. macOS reserves some shortcuts.
 - Enable the gestures in **Trackpad → More Gestures**. Swipe forwarding uses undocumented macOS events. The menu commands work even with swipes off.
-- Tidalock sends Control-arrow shortcuts by default. If the shared Mac uses F12 for Mission Control or Control-Option-←/→ for Spaces, choose those options under **Remote Desktops → Shared Mac Shortcuts**.
-- Tidalock remembers the display settings. **Default** (2560 × 1440) gives a direct pixel match. Other sizes require resampling. If a size is unavailable, Tidalock tries Default. Manual display changes take precedence for the session. Mirrored layouts stay unchanged.
+- Swipes send Control-arrow shortcuts. If the shared Mac uses F12 for Mission Control or Control-Option-←/→ for Spaces, select the matching options on the viewing Mac under **Remote Desktops → Shared Mac Shortcuts**.
+- **Native 2×** matches the stream pixel for pixel at **Larger Text** (1920 × 1080) on 4K and **Default** (2560 × 1440) on 5K. If a size is unavailable, Tidalock tries Default. Manual display changes take precedence for the session. Mirrored layouts stay unchanged.
 - After sleep, wake or unlock the shared Mac. Tidalock waits for the displays to settle and retries interrupted capture.
 
 </details>
+
+### Listen to the shared Mac
+
+Audio is off by default. Both Macs need a build that supports audio.
+
+1. On the shared Mac (macOS 14.2 or later), choose **Tidalock → Audio → Share System Audio**. Allow system audio capture if prompted.
+2. On the viewing Mac, turn on **Tidalock → Audio → Play Remote Audio**. Sound plays through the default output.
+3. To hear sound only on the viewing Mac, enable **Mute This Mac While Streaming** on the shared Mac.
+
+Sharing includes app sounds and notifications. The microphone stays off. Turn off either audio switch to stop sound without closing the desktop.
+
+Audio travels as encrypted, uncompressed 32-bit stereo PCM in 10 ms packets (about 3.1 Mbps at 48 kHz). The viewer can resample during playback to match its output device and keep the two clocks in sync.
 
 ## Build on macOS
 
@@ -135,7 +151,7 @@ To pin an identity, run `security find-identity -v -p codesigning` and set `TIDA
 
 ## Compatibility and privacy
 
-The Mac app reuses the Direct Screen Sharing Keychain pairing to support existing installations. Forgetting it affects both apps. Run only one at a time. Linux stores its private pairing in `~/.local/state/tidalock/pair`. Never publish this file. The protocol uses UDP 49378 for discovery and TCP 49379 and 49380 for video and menu commands.
+The Mac app reuses the Direct Screen Sharing Keychain pairing to support existing installations. Forgetting it affects both apps. Run only one at a time. Linux stores its private pairing in `~/.local/state/tidalock/pair`. Never publish this file. The protocol uses UDP 49378 for discovery and TCP 49379 and 49380 for video and menu commands. Optional Mac-to-Mac audio uses TCP 49381 on the Thunderbolt Bridge.
 
 ## Releases
 

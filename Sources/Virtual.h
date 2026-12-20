@@ -1,3 +1,4 @@
+#include "AudioRing.h"
 #include "Tiles.h"
 #import <CoreGraphics/CoreGraphics.h>
 

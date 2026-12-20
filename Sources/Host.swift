@@ -16,18 +16,19 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
   private(set) var display: CGDirectDisplayID = 0
   private var captureTask: Task<Void, Never>?
   private var recovery = DisplayRecovery()
-  private var scale = VirtualScale.preference()
+  private var scale: VirtualScale
   private var mainDisplay = MainDisplay()
   private var layout = DisplayLayout()
   private(set) var mainDisplayFailed = false
   private var fellBack = false
-  private var pixelWidth = width
-  private var pixelHeight = height
+  private var pixelWidth: Int
+  private var pixelHeight: Int
   private var stream: SCStream?
   private lazy var legacy = Encoder()
   private var tiles: TileEncoder?
   private var reference: CVPixelBuffer?
   private let mailbox: CaptureMailbox<CVPixelBuffer>
+  var readyForAudio: Bool { mailbox.readyForInput }
   var stalled: Bool { mailbox.stalled() }
   private let sender = DispatchQueue(label: "display.send", qos: .userInteractive)
   // Written exclusively on the serial capture callback queue.
@@ -43,6 +44,10 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
   private var packed: UnsafeMutableRawPointer?
   init(session: Session, control: Bool) {
     self.session = session
+    let extent = session.virtualExtent
+    scale = VirtualScale.preference(for: extent)
+    pixelWidth = extent.w
+    pixelHeight = extent.h
     controlEnabled = control
     mailbox = CaptureMailbox(limited: session.tileRate != nil)
     if session.nativeDisplay {
@@ -259,9 +264,9 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     c.width = pixelWidth
     c.height = pixelHeight
     if !session.nativeDisplay {
-      // The wire remains 5K regardless of the desktop's logical size.
+      // Resample once at capture, directly into the negotiated stream size.
       c.scalesToFit = true
-      c.destinationRect = CGRect(x: 0, y: 0, width: width, height: height)
+      c.destinationRect = CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight)
     }
     c.pixelFormat = kCVPixelFormatType_32BGRA
     c.colorSpaceName = CGColorSpace.displayP3
@@ -273,7 +278,7 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     c.queueDepth = session.tileRate == nil ? 3 : 5
     let stream = SCStream(filter: filter, configuration: c, delegate: self)
     self.stream = stream
-    let resampling = !session.nativeDisplay && CGDisplayCopyDisplayMode(display)?.pixelWidth != width
+    let resampling = !session.nativeDisplay && CGDisplayCopyDisplayMode(display)?.pixelWidth != pixelWidth
     captureQueue.sync {
       captureStream = stream
       scaled = resampling
@@ -286,7 +291,9 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
       try? await stream.stopCapture()
       return
     }
-    let hz = CGDisplayCopyDisplayMode(display)?.refreshRate ?? 0
+    let mode = CGDisplayCopyDisplayMode(display)
+    let hz = mode?.refreshRate ?? 0
+    Logger().notice("Backing \(mode?.pixelWidth ?? 0, privacy: .public) × \(mode?.pixelHeight ?? 0, privacy: .public), stream \(self.pixelWidth, privacy: .public) × \(self.pixelHeight, privacy: .public)")
     Logger().notice(
       "Display capture active at \(hz, privacy: .public) Hz, tiles \(self.session.tileRate != nil,privacy:.public)"
     )
@@ -343,7 +350,7 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
         guard self.stream === stream, !self.session.nativeDisplay else { return }
         self.recovery.receivedFrame()
         if CGDisplayIsInMirrorSet(self.display) == 0 {
-          UserDefaults.standard.set(self.scale.width, forKey: VirtualScale.key)
+          self.scale.save(for: self.session.virtualExtent)
         }
         Controller.shared.scalePanel.applied(self.scale, display: self.display, fallback: self.fellBack)
         self.fellBack = false

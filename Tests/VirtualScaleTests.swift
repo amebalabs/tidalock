@@ -7,9 +7,19 @@ func testVirtualScale() {
   precondition(VirtualScale.preference(in: defaults) == .standard)
   defaults.set(9999, forKey: VirtualScale.key)
   precondition(VirtualScale.preference(in: defaults) == .standard)
-  precondition(VirtualScale.allCases.map(\.width) == [2048, 2560, 2880, 3200, 3840])
-  precondition(VirtualScale.modeWidths == [2560, 2048, 2880, 3200, 3840])
-  let unknown = VirtualScale.matching(width: 1920, height: 1080, pixelsWide: 3840, pixelsHigh: 2160)
+  precondition(DesktopExtent.matches4K(points: CGSize(width: 1920, height: 1080), scale: 2))
+  precondition(DesktopExtent.matches4K(points: CGSize(width: 3840, height: 2160), scale: 1))
+  precondition(!DesktopExtent.matches4K(points: CGSize(width: 2560, height: 1440), scale: 2))
+  precondition(!DesktopExtent.matches4K(points: CGSize(width: 1920, height: 1200), scale: 2))
+  precondition(DesktopExtent.fiveK.presets.map(\.width) == [2048, 2560, 2880, 3200, 3840])
+  precondition(DesktopExtent.fourK.presets.map(\.width) == [1920, 2048, 2560, 2880, 3200])
+  precondition(VirtualScale.modeWidths == [2560, 1920, 2048, 2880, 3200, 3840])
+  VirtualScale.larger.save(for: .fiveK, in: defaults)
+  precondition(VirtualScale.preference(for: .fourK, in: defaults) == .retina)
+  VirtualScale.standard.save(for: .fourK, in: defaults)
+  precondition(VirtualScale.preference(in: defaults) == .larger)
+  precondition(VirtualScale.preference(for: .fourK, in: defaults) == .standard)
+  let unknown = VirtualScale.matching(width: 1920, height: 1080, pixelsWide: 1920, pixelsHigh: 1080)
   precondition(unknown == nil)
   precondition(VirtualScale.LiveMode.independent(unknown).shouldTryDefault(for: .maximum))
   precondition(!VirtualScale.LiveMode.independent(unknown).shouldTryDefault(for: .standard))
@@ -23,8 +33,10 @@ func testVirtualScale() {
     precondition(!VirtualScale.LiveMode.independent(scale).shouldTryDefault(for: scale))
     let w = scale.width
     let h = scale.height
-    defaults.set(w, forKey: VirtualScale.key)
-    precondition(VirtualScale.preference(in: defaults) == scale)
+    for extent in [DesktopExtent.fourK, .fiveK] where extent.presets.contains(scale) {
+      scale.save(for: extent, in: defaults)
+      precondition(VirtualScale.preference(for: extent, in: defaults) == scale)
+    }
     precondition(w * 9 == h * 16)
     precondition(
       VirtualScale.matching(
@@ -58,5 +70,5 @@ func testVirtualScale() {
     precondition(transition.ready(current: scale) { fatalError("Already applied") })
     precondition(requests == 2)
   }
-  print("PASS five Retina workspaces, mode validation, preference fallback and pointer mapping")
+  print("PASS 4K and 5K Retina workspaces, mode validation, preference fallback and pointer mapping")
 }

@@ -2,9 +2,13 @@ SHELL := /bin/bash
 export MACOSX_DEPLOYMENT_TARGET = 14.0
 APP := build/bundle
 SPARKLE := -F build/sparkle -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks
-CORE := Sources/Pairing.swift Sources/Role.swift Sources/Discovery.swift Sources/Transport.swift Sources/Frames.swift Sources/ScreenTiles.swift Sources/Input.swift Sources/Karabiner.swift Sources/DesktopSwipe.swift Sources/Maintenance.swift Sources/VirtualScale.swift Sources/MainDisplay.swift Sources/DisplayRecovery.swift
+CORE := Sources/Audio.swift Sources/Pairing.swift Sources/Role.swift Sources/Discovery.swift Sources/Transport.swift Sources/Frames.swift Sources/ScreenTiles.swift Sources/Input.swift Sources/Karabiner.swift Sources/DesktopSwipe.swift Sources/Maintenance.swift Sources/VirtualScale.swift Sources/MainDisplay.swift Sources/DisplayRecovery.swift
 .PHONY: all test clean
 all: build/app.stamp
+
+build/AudioRing.o: Sources/AudioRing.c Sources/AudioRing.h Makefile
+	@mkdir -p build
+	clang -target arm64-apple-macos14.0 -Wall -Wextra -O3 -c $< -o $@
 
 build/Tiles.o: Sources/Tiles.c Sources/Tiles.h Makefile
 	@mkdir -p build
@@ -24,10 +28,10 @@ build/development-identity: FORCE Scripts/development-identity.sh
 		printf '%s\n' "$$identity" > "$@"; \
 	fi
 
-build/app.stamp: build/sparkle/.verified build/development-identity Scripts/sign.sh build/Tiles.o Sources/* Info.plist Makefile Icon.swift
+build/app.stamp: build/sparkle/.verified build/development-identity Scripts/sign.sh build/AudioRing.o build/Tiles.o Sources/* Info.plist Makefile Icon.swift
 	@mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
 	clang -target arm64-apple-macos14.0 -O2 -fobjc-arc -c Sources/Virtual.m -o build/Virtual.o
-	swiftc -target arm64-apple-macos14.0 -swift-version 5 -whole-module-optimization -O -import-objc-header Sources/Virtual.h Sources/*.swift build/Virtual.o build/Tiles.o $(SPARKLE) -o "$(APP)/Contents/MacOS/Tidalock"
+	swiftc -target arm64-apple-macos14.0 -swift-version 5 -whole-module-optimization -O -import-objc-header Sources/Virtual.h Sources/*.swift build/Virtual.o build/AudioRing.o build/Tiles.o $(SPARKLE) -o "$(APP)/Contents/MacOS/Tidalock"
 	cp Info.plist "$(APP)/Contents/"
 	swift Icon.swift
 	iconutil -c icns build/App.iconset -o "$(APP)/Contents/Resources/App.icns"
@@ -51,9 +55,9 @@ test: build/Tests
 	bash Tests/signing.sh
 	build/Tests
 
-build/Tests: build/Tiles.o $(CORE) Tests/*.swift
+build/Tests: build/AudioRing.o build/Tiles.o $(CORE) Tests/*.swift
 	@mkdir -p build
-	swiftc -target arm64-apple-macos14.0 -swift-version 5 -whole-module-optimization -O -import-objc-header Sources/Tiles.h $(CORE) build/Tiles.o Tests/*.swift -o $@
+	swiftc -target arm64-apple-macos14.0 -swift-version 5 -whole-module-optimization -O -import-objc-header Sources/Virtual.h $(CORE) build/AudioRing.o build/Tiles.o Tests/*.swift -o $@
 
 clean:
 	rm -rf build
@@ -62,8 +66,8 @@ clean:
 benchmark: build/Drag
 	build/Drag
 
-build/Drag: build/Tiles.o $(CORE) Benchmarks/Drag.swift
-	swiftc -target arm64-apple-macos14.0 -swift-version 5 -whole-module-optimization -O -import-objc-header Sources/Tiles.h $(CORE) build/Tiles.o Benchmarks/Drag.swift -o $@
+build/Drag: build/AudioRing.o build/Tiles.o $(CORE) Benchmarks/Drag.swift
+	swiftc -target arm64-apple-macos14.0 -swift-version 5 -whole-module-optimization -O -import-objc-header Sources/Virtual.h $(CORE) build/AudioRing.o build/Tiles.o Benchmarks/Drag.swift -o $@
 
 .PHONY: install package
 install: all

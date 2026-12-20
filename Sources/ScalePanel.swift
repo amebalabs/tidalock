@@ -20,6 +20,9 @@ final class ScalePanel {
   private let primary = NSButton(
     checkboxWithTitle: "Use Tidalock as main display", target: nil, action: nil)
   private let hint = NSTextField(labelWithString: "")
+  private var extent: DesktopExtent {
+    Controller.shared.host?.session.virtualExtent ?? VirtualScale.lastExtent
+  }
   private lazy var picker = ScalePicker(selected: .standard) { [weak self] in self?.choose($0) }
 
   init() {
@@ -55,7 +58,7 @@ final class ScalePanel {
 
   func show() {
     let host = Controller.shared.host
-    update(host.flatMap { VirtualScale.current($0.display) } ?? .preference(), live: host != nil)
+    update(host.flatMap { VirtualScale.current($0.display) } ?? .preference(for: extent), live: host != nil)
     NSApp.activate(ignoringOtherApps: true)
     position(on: host?.display)
     panel.makeKeyAndOrderFront(nil)
@@ -113,10 +116,13 @@ final class ScalePanel {
     hint.stringValue = failed
       ? "macOS couldn’t switch displays. Check for mirroring and try again."
       : "While sharing, use the virtual screen as this Mac’s primary desktop."
+    picker.configure(for: extent)
     picker.selected = scale
     detail.stringValue =
       "Looks like \(scale.width) × \(scale.height)"
-      + (live ? "  ·  Tidalock 5K" : "  ·  Applies next time you share Tidalock 5K")
+      + "  ·  \(extent.streamName) stream"
+      + (scale.width * 2 == extent.w ? "  ·  Native 2×" : "")
+      + (live ? "" : "  ·  Next connection")
   }
 
   private func choose(_ scale: VirtualScale) {
@@ -129,7 +135,7 @@ final class ScalePanel {
       detail.stringValue = "Switching to \(scale.width) × \(scale.height)…"
       host.selectScale(scale)
     } else {
-      UserDefaults.standard.set(scale.width, forKey: VirtualScale.key)
+      scale.save(for: extent)
       update(scale, live: false)
     }
   }
