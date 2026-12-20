@@ -2,7 +2,7 @@
 
 Connect two Macs, use your Mac from Omarchy, or bring Omarchy into a Mac window over a direct Thunderbolt or USB4 connection. For Mac–Omarchy sessions, switch direction from either menu bar. Video and input stay on the cable.
 
-Using two Macs? See [Mac-to-Mac display and controls](#mac-to-mac-display-and-controls).
+Using two Macs? Set up [native 4K Retina streaming](#mac-to-mac-display-and-controls) and [stereo audio](#listen-to-the-shared-mac) over the same cable.
 
 | From the Omarchy menu | Result |
 | --- | --- |
@@ -29,7 +29,7 @@ Or [download Tidalock.zip](https://github.com/amebalabs/tidalock/releases/latest
 
 ### Omarchy
 
-You’ll need the Quickshell bar, Rust stable, pkgconf, OpenSSL and SDL2 compatibility libraries. Extract the [v0.3.0 source archive](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.3.0.tar.gz) and run the installer from its root.
+You’ll need the Quickshell bar, Rust stable, pkgconf, OpenSSL and SDL2 compatibility libraries. Extract the [v0.4.0 source archive](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.4.0.tar.gz) and run the installer from its root.
 
 ```sh
 ./linux/desktop/install.sh
@@ -121,7 +121,7 @@ Plain swipes stay local. Choose **Without ⌘ Held** to reverse this, or **Never
 
 ### Listen to the shared Mac
 
-Audio is off by default. Both Macs need a build that supports audio.
+Audio is off by default. Install v0.4.0 or later on both Macs. Tidalock remembers your settings across reconnects.
 
 1. On the shared Mac (macOS 14.2 or later), choose **Tidalock → Audio → Share System Audio**. Allow system audio capture if prompted.
 2. On the viewing Mac, turn on **Tidalock → Audio → Play Remote Audio**. Sound plays through the default output.

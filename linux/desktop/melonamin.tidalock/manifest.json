@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "melonamin.tidalock",
   "name": "Tidalock",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "author": "melonamin",
   "description": "Share or view a desktop over Thunderbolt.",
   "kinds": ["bar-widget"],
