@@ -166,6 +166,7 @@ func pixels() throws {
     try pair(true)
     print("PASS discovery validation, roles, mutual authentication, corruption, disconnect")
     try testDisplayRecovery()
+    testSharingPower()
     testVirtualScale()
     testMainDisplay()
     try inputs()

@@ -79,6 +79,16 @@ Install Tidalock on both Macs. Choose **Main Mac** on the viewing computer and *
 
 The Main Mac displays a virtual desktop from the Secondary Mac. Paired Macs reconnect automatically. Use **Pause** to suspend sharing.
 
+### Keep a shared Mac available
+
+On the paired **Secondary Mac**, choose **Keep Awake on External Power** from the Tidalock menu bar icon. This option is off by default. When enabled, Tidalock prevents idle system sleep while the Mac is plugged in and ready to share, even before you connect the cable. The display can still sleep while waiting.
+
+When a paired viewer connects to a virtual desktop or returns to it, Tidalock asks macOS to wake the display. This can also keep a physical screen on and delay automatic locking. The display can sleep again when the viewer reports it is away or disconnects.
+
+Pausing sharing, quitting Tidalock or switching to battery releases both power requests. **Forget Computer** resets the option.
+
+Closing the lid can still put a MacBook to sleep. If macOS suspends the Mac completely, Tidalock cannot receive a connection until the Mac wakes. Tidalock cannot sign in or unlock the Mac.
+
 ## Mac-to-Mac display and controls
 
 ### On the shared Mac (Secondary Mac)

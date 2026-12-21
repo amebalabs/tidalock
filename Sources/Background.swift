@@ -74,6 +74,11 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
       }
     }
     if canScale { add("Virtual Display Settings…", #selector(showScalePanel)) }
+    if role == .secondary, pairing != nil, viewer == nil {
+      let item = add("Keep Awake on External Power", #selector(toggleKeepAwake))
+      item.state = UserDefaults.standard.bool(forKey: SharingPower.key) ? .on : .off
+      item.toolTip = "Prevent idle sleep while ready to share. Wake the display for a paired virtual desktop."
+    }
     audioMenu(menu)
     if pairing != nil {
       add(recovery.paused ? "Resume" : "Pause", #selector(togglePause))
@@ -143,13 +148,21 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
       }
     } catch { loginSettings() }
   }
+  @objc func toggleKeepAwake() {
+    let defaults = UserDefaults.standard
+    defaults.set(!defaults.bool(forKey: SharingPower.key), forKey: SharingPower.key)
+    updateSharingPower()
+  }
   @objc func togglePause() {
     setPaused(!recovery.paused)
     if !idle { end(nil) } else { home() }
   }
   func setPaused(_ paused: Bool) {
     recovery.paused = paused
-    if paused { discardReconnectState() }
+    if paused {
+      sharingPower = nil
+      discardReconnectState()
+    }
     UserDefaults.standard.set(paused, forKey: "paused")
     if !paused { recovery.connected() }
   }
@@ -217,7 +230,7 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
       keychainError()
       return
     }
-    for key in [AudioLink.share, AudioLink.play, AudioLink.mute] {
+    for key in [AudioLink.share, AudioLink.play, AudioLink.mute, SharingPower.key] {
       UserDefaults.standard.removeObject(forKey: key)
     }
     for binding in DesktopBinding.allCases {

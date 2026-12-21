@@ -60,6 +60,8 @@ struct ViewerActivity {
   static let busy = Data([1])
   static let away = Data([2])
   private var lastAway: TimeInterval?
+  // A stale report vetoes an update, but must never trigger a display wake.
+  var reportedAway: Bool { lastAway != nil }
   mutating func receive(_ message: Data, at now: TimeInterval) -> Bool {
     switch message {
     case Self.away: lastAway = now
