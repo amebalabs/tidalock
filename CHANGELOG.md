@@ -1,3 +1,23 @@
+## v0.5.0
+
+Keep a paired Mac available over Thunderbolt while it is plugged in, then wake its virtual display automatically when a viewer connects.
+
+Thank you to Kirill Chufarov (@kireal) for contributing the external-power availability and virtual-display wake support in [PR #4](https://github.com/amebalabs/tidalock/pull/4).
+
+### Keep a shared Mac available
+
+On a paired Secondary Mac, choose **Keep Awake on External Power** from the Tidalock menu bar icon. While enabled and plugged in, Tidalock prevents idle system sleep before a cable connection arrives. The display may still sleep while waiting.
+
+After a virtual desktop session is approved, Tidalock requests a display wake. It renews that request after a surviving system wake and releases it when the viewer reports that it is away, disconnects, pauses, or the Mac switches to battery power.
+
+### Upgrade
+
+Install v0.5.0 on the Mac that will share its display. Tidalock requires Apple silicon and macOS 14 or later.
+
+- **Mac** — Choose **Check for Updates**, run `brew upgrade --cask melonamin/formulae/tidalock`, or [download Tidalock.zip](https://github.com/amebalabs/tidalock/releases/download/v0.5.0/Tidalock.zip).
+- **Omarchy** — Existing connections remain compatible. For a fresh install, extract the [v0.5.0 source archive](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.5.0.tar.gz) and run `./linux/desktop/install.sh` from its root.
+
+
 ## v0.4.0
 
 Get sharper text on a 4K display and hear the shared Mac’s audio through the viewing Mac over the same cable.
