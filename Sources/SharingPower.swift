@@ -62,10 +62,7 @@ final class SharingPower {
       activity = next == .off ? nil
         : process.beginActivity(options: options, reason: "Tidalock on external power")
       if let previous { process.endActivity(previous) }
-      if wakeID != 0 {
-        IOPMAssertionRelease(wakeID)
-        wakeID = 0
-      }
+      releaseWake()
     }
     guard wake else { return }
 
@@ -77,8 +74,15 @@ final class SharingPower {
     if result == kIOReturnSuccess {
       wakeID = id
     } else {
+      releaseWake()
       Logger().error("Remote display wake request failed: \(result, privacy: .public)")
     }
+  }
+
+  private func releaseWake() {
+    guard wakeID != 0 else { return }
+    IOPMAssertionRelease(wakeID)
+    wakeID = 0
   }
 
   deinit {
