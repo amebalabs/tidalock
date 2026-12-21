@@ -29,7 +29,7 @@ Or [download Tidalock.zip](https://github.com/amebalabs/tidalock/releases/latest
 
 ### Omarchy
 
-You’ll need the Quickshell bar, Rust stable, pkgconf, OpenSSL and SDL2 compatibility libraries. Extract the [v0.4.0 source archive](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.4.0.tar.gz) and run the installer from its root.
+You’ll need the Quickshell bar, Rust stable, pkgconf, OpenSSL and SDL2 compatibility libraries. Extract the [v0.5.0 source archive](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.5.0.tar.gz) and run the installer from its root.
 
 ```sh
 ./linux/desktop/install.sh
