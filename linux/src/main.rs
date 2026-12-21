@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod bench;
 mod capture;
 mod control;
 mod display;
@@ -79,8 +81,7 @@ fn view(session: wire::Session, windowed: bool) -> Result<()> {
                         None => buffers.recv().context("viewer closed")?,
                     };
                     dst.decode(&packet)?;
-                    ack.send(Message::Decoded)
-                        .map_err(|_| anyhow!("writer stopped"))?;
+                    ack.decoded()?;
                     Ok(Frame::Tiles(dst))
                 })
             } else {
@@ -103,9 +104,7 @@ fn view(session: wire::Session, windowed: bool) -> Result<()> {
     let mut last = Instant::now();
     let mut away = false;
     if tiled {
-        output
-            .send(Message::Activity(false))
-            .map_err(|_| anyhow!("writer stopped"))?;
+        output.send(Message::Activity(false))?;
     }
     loop {
         let mut redraw = false;
@@ -121,9 +120,7 @@ fn view(session: wire::Session, windowed: bool) -> Result<()> {
                 } = e
             {
                 away = focus == WindowEvent::FocusLost;
-                output
-                    .send(Message::Activity(away))
-                    .map_err(|_| anyhow!("writer stopped"))?;
+                output.send(Message::Activity(away))?;
                 last = Instant::now();
             }
             match e {
@@ -160,17 +157,13 @@ fn view(session: wire::Session, windowed: bool) -> Result<()> {
                     ..
                 } => {}
                 _ if control && ready => {
-                    output
-                        .send(Message::Input(e))
-                        .map_err(|_| anyhow!("writer stopped"))?;
+                    output.send(Message::Input(e))?;
                 }
                 _ => {}
             }
         }
         if tiled && last.elapsed() >= Duration::from_secs(5) {
-            output
-                .send(Message::Activity(away))
-                .map_err(|_| anyhow!("writer stopped"))?;
+            output.send(Message::Activity(away))?;
             last = Instant::now();
         }
         match frames.try_recv() {

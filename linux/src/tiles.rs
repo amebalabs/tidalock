@@ -3,6 +3,7 @@
 use crate::frame::{HEIGHT, PITCH, WIDTH, take};
 use anyhow::{Result, bail, ensure};
 use sdl2::rect::Rect;
+use std::ops::Range;
 
 const W: usize = 128;
 const H: usize = 64;
@@ -48,13 +49,14 @@ fn unpack(mut data: &[u8], out: &mut [u8]) -> Result<()> {
     Ok(())
 }
 
-struct Record<'a> {
+struct Record {
     x: usize,
     y: usize,
     w: usize,
     h: usize,
     size: u16,
-    data: &'a [u8],
+    // Position in the packet.
+    data: Range<usize>,
 }
 pub struct Screen {
     pub pixels: Vec<u8>,
@@ -62,6 +64,11 @@ pub struct Screen {
     first: bool,
     width: usize,
     height: usize,
+    // Only allocations carry over between packets. A 5K scroll snapshots most
+    // of the screen, and faulting in fresh pages would dominate the copy.
+    records: Vec<Record>,
+    motion: Vec<u8>,
+    scratch: Box<[u8; W * H * 4]>,
 }
 impl Screen {
     pub fn new((w, h): (u32, u32)) -> Self {
@@ -72,17 +79,21 @@ impl Screen {
             pixels: vec![0; width * height * 4],
             dirty: Vec::new(),
             first: true,
+            records: Vec::new(),
+            motion: Vec::new(),
+            scratch: Box::new([0; W * H * 4]),
         }
     }
-    pub fn decode(&mut self, mut packet: &[u8]) -> Result<()> {
-        ensure!(packet.len() <= LIMIT, "oversized tile packet");
+    pub fn decode(&mut self, bytes: &[u8]) -> Result<()> {
+        ensure!(bytes.len() <= LIMIT, "oversized tile packet");
+        let mut packet = bytes;
         let dx = i16::from_le_bytes(take(&mut packet, 2)?.try_into()?) as isize;
         let dy = i16::from_le_bytes(take(&mut packet, 2)?.try_into()?) as isize;
         let pitch = self.width * 4;
         let cols = self.width.div_ceil(W);
         let rows = self.height.div_ceil(H);
-        let mut records = Vec::new();
-        let mut motion = Vec::new();
+        self.records.clear();
+        self.motion.clear();
         let mut spans = [(WIDTH as usize, 0usize); ROWS];
         let mut next = 0;
         while !packet.is_empty() {
@@ -120,7 +131,8 @@ impl Screen {
                 _ => size as usize,
             };
             ensure!(n <= w * h * 4, "invalid tile length");
-            let data = take(&mut packet, n)?;
+            let start = bytes.len() - packet.len();
+            take(&mut packet, n)?;
             // Motion sources may overlap earlier destinations. Snapshot all of them
             // before changing the reference, including across tile boundaries.
             if size == 0 {
@@ -135,42 +147,46 @@ impl Screen {
                 );
                 for row in 0..h {
                     let start = (sy as usize + row) * pitch + sx as usize * 4;
-                    motion.extend_from_slice(&self.pixels[start..start + w * 4]);
+                    self.motion
+                        .extend_from_slice(&self.pixels[start..start + w * 4]);
                 }
             }
             let span = &mut spans[id / COLS];
             span.0 = span.0.min(x);
             span.1 = span.1.max(x + w);
-            records.push(Record {
+            self.records.push(Record {
                 x,
                 y,
                 w,
                 h,
                 size,
-                data,
+                data: start..start + n,
             });
         }
         ensure!(!self.first || next == rows * COLS, "missing initial tiles");
-        let mut moves = motion.as_slice();
-        let mut scratch = [0; W * H * 4];
-        for Record {
+        let mut moves = self.motion.as_slice();
+        for &Record {
             x,
             y,
             w,
             h,
             size,
-            data,
-        } in records
+            ref data,
+        } in &self.records
         {
             let len = w * h * 4;
-            let dst = &mut scratch[..len];
+            let data = &bytes[data.clone()];
+            let dst = &mut self.scratch[..len];
             let src = match size {
                 0 => take(&mut moves, len)?,
                 0xffff => {
-                    for pixel in dst.as_chunks_mut::<4>().0 {
-                        pixel.copy_from_slice(data)
+                    let color = [data[0], data[1], data[2], data[3]];
+                    for row in y..y + h {
+                        let start = row * pitch + x * 4;
+                        let line = &mut self.pixels[start..start + w * 4];
+                        line.as_chunks_mut().0.fill(color);
                     }
-                    dst
+                    continue;
                 }
                 0x8001.. => {
                     unpack(data, dst)?;
@@ -248,6 +264,58 @@ mod tests {
             s.decode(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1])
                 .is_err()
         );
+    }
+    #[test]
+    fn reused_buffers_do_not_leak_between_packets() {
+        let mut reused = Screen::new((WIDTH, HEIGHT));
+        reused.first = false;
+        for (i, p) in reused.pixels.iter_mut().enumerate() {
+            *p = (i / 4 % 251) as u8;
+        }
+        let record = |id: u16, size: u16, w: u8, h: u8, data: &[u8]| {
+            let mut r = [id.to_le_bytes(), size.to_le_bytes()].concat();
+            r.extend([0, 0, w, h]);
+            r.extend(data);
+            r
+        };
+        let lz4 = lz4_flex::block::compress(&[9; 64]);
+        // Shrinking moves, compressed tiles and a rejected packet in between.
+        let packets = [
+            [
+                vec![3, 0, 1, 0],
+                record(0, 0, 128, 64, &[]),
+                record(1, 0, 128, 64, &[]),
+            ]
+            .concat(),
+            [
+                vec![1, 0, 0, 0],
+                record(0, 0, 128, 64, &[]),
+                record(1, 0, 0, 1, &[]),
+            ]
+            .concat(),
+            [
+                vec![1, 0, 0, 0],
+                record(2, lz4.len() as u16, 8, 2, &lz4),
+                record(3, 0, 2, 2, &[]),
+            ]
+            .concat(),
+            [
+                vec![0; 4],
+                record(5, 0xffff, 3, 5, &[1, 2, 3, 4]),
+                record(6, 8, 2, 1, &[7; 8]),
+            ]
+            .concat(),
+        ];
+        for packet in packets {
+            let mut fresh = Screen::new((WIDTH, HEIGHT));
+            fresh.first = false;
+            fresh.pixels.copy_from_slice(&reused.pixels);
+            assert_eq!(
+                fresh.decode(&packet).is_ok(),
+                reused.decode(&packet).is_ok()
+            );
+            assert!(fresh.pixels == reused.pixels);
+        }
     }
     #[test]
     fn raw_lz4_at_bottom_right() {
