@@ -1,6 +1,28 @@
 import Foundation
 import ScreenCaptureKit
 
+func testSharingPower() {
+  var viewer = ViewerActivity()
+  func mode(hosting: Bool = true, ac: Bool = true) -> SharingPower.Mode {
+    SharingPower.desiredMode(virtualHost: hosting, viewerAway: viewer.reportedAway, onAC: ac)
+  }
+  precondition(mode(ac: false) == .off)
+  precondition(mode(hosting: false) == .listening)
+  precondition(mode() == .displaying)
+  precondition(viewer.receive(ViewerActivity.away, at: 5))
+  precondition(mode() == .listening)
+  precondition(!viewer.isAway(at: 18) && mode() == .listening)
+  precondition(viewer.receive(ViewerActivity.busy, at: 20))
+  precondition(mode() == .displaying)
+  let active = mode()
+  precondition(active.needsDisplayWake(from: .listening, afterSystemWake: false))
+  precondition(!active.needsDisplayWake(from: .displaying, afterSystemWake: false))
+  precondition(active.needsDisplayWake(from: .displaying, afterSystemWake: true))
+  precondition(!mode(hosting: false).needsDisplayWake(from: active, afterSystemWake: true))
+  precondition(!mode(ac: false).needsDisplayWake(from: active, afterSystemWake: true))
+  print("PASS AC-only sharing, viewer visibility, stale reports and wake after system sleep")
+}
+
 func testDisplayRecovery() throws {
   for code in [SCStreamError.Code.userStopped, .userDeclined] {
     let error = NSError(domain: SCStreamErrorDomain, code: code.rawValue)

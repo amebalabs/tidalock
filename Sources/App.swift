@@ -57,6 +57,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     defer: false)
   let stack = NSStackView()
   let discovery = Discovery()
+  var sharingPower: SharingPower?
   let audio = AudioLink()
   let desktopMenu = DesktopMenu()
   let scalePanel = ScalePanel()
@@ -450,6 +451,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   @objc func sessionInactiveNow() {
     sessionInactive = true
+    sharingPower = nil
     audio.stop()
     host?.releaseInput()
     viewer?.resignControl()
@@ -468,21 +470,40 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
   @objc func wake() {
     discovery.reset()
+    sharingPower?.refreshPowerSource()
     if blocked {
       retryKey()
       return
     }
     if streamingVirtualDisplay {
       Logger().notice("Keeping virtual display session across system wake")
-      // Either wake notification can arrive first. If screens are still
-      // asleep, screenAwake will refresh capture once they return.
+      // A surviving host can still be in DarkWake. Renew the request once,
+      // leaving capture gated on the actual display wake notification.
+      if sleeping { updateSharingPower(afterSystemWake: true) }
       if displayWake.canConfigure(at: FrameRate.time, sleeping: sleeping) { refreshAfterWake() }
     } else if !idle {
       end(nil)
     }
     recovery.connected()
   }
+  func updateSharingPower(afterSystemWake: Bool = false) {
+    // Host is created only after pair verification, permission checks and
+    // approval. Neither discovery nor an incoming socket can wake a display.
+    guard role == .secondary, pairing != nil, !recovery.paused, !blocked, !choosing,
+      !configuring, !sessionInactive, viewer == nil, UserDefaults.standard.bool(forKey: SharingPower.key)
+    else {
+      sharingPower = nil
+      return
+    }
+    if sharingPower == nil { sharingPower = SharingPower() }
+    guard let sharingPower else { return }
+    let mode = SharingPower.desiredMode(
+      virtualHost: host?.session.nativeDisplay == false,
+      viewerAway: host?.viewerActivity.reportedAway == true, onAC: sharingPower.onAC)
+    sharingPower.set(mode, afterSystemWake: afterSystemWake)
+  }
   func tick() {
+    updateSharingPower()
     desktopMenu.poll(blocked || choosing ? nil : pairing)
     if role == .secondary || statusItem?.button?.title.isEmpty == false {
       let title = active?.reverseControl != nil && viewer != nil ? "  Omarchy" : host != nil ? "  Sharing" : ""
@@ -677,6 +698,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if session.nativeDisplay { discardReconnectState() }
     displayDeadline = nil
     host = Host(session: session, control: control)
+    updateSharingPower()
     host?.run()
   }
   func waitForApproval(_ peer: Peer, _ session: Session, screenID: CGDirectDisplayID?) {
@@ -733,6 +755,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       }
     }
     host = nil
+    updateSharingPower()
     scalePanel.close()
     if let viewer, old?.reverseControl == nil, reconnecting, viewer.win.isVisible, !hiddenViewer {
       keepWindow(viewer)
@@ -767,6 +790,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
   func applicationWillTerminate(_ note: Notification) {
+    sharingPower = nil
     audio.stop()
     desktopMenu.reset()
     generation += 1
