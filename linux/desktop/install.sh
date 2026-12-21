@@ -2,6 +2,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 plugin=melonamin.tidalock
+case ${1:-} in
+    '') ;;
+    # The binary may not start on another CPU. Rebuild without this to share it.
+    --native) export RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=native" ;;
+    *) echo "usage: $0 [--native]" >&2; exit 2 ;;
+esac
 cargo install --locked --root "$HOME/.cargo" --path ..
 install -Dm755 tidalockctl "$HOME/.local/lib/tidalock/tidalockctl"
 install -Dm644 -t "$HOME/.config/systemd/user" ./*.service ./*.path

@@ -61,23 +61,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
-name = "tidalock"
-version = "0.5.0"
-dependencies = [
- "anyhow",
- "evdev",
- "lz4_flex",
- "memmap2",
- "openssl",
- "sdl2",
- "serde_json",
- "socket2",
- "tempfile",
- "wayland-client",
- "wayland-protocols-wlr",
-]
-
-[[package]]
 name = "errno"
 version = "0.3.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -422,6 +405,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "tidalock"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "evdev",
+ "lz4_flex",
+ "memmap2",
+ "openssl",
+ "rustix",
+ "sdl2",
+ "serde_json",
+ "socket2",
+ "tempfile",
+ "wayland-client",
+ "wayland-protocols-wlr",
+ "wayland-server",
+]
+
+[[package]]
 name = "twox-hash"
 version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -480,6 +482,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-scanner",
+ "wayland-server",
 ]
 
 [[package]]
@@ -493,6 +496,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-scanner",
+ "wayland-server",
 ]
 
 [[package]]
@@ -504,6 +508,19 @@ dependencies = [
  "proc-macro2",
  "quick-xml",
  "quote",
+]
+
+[[package]]
+name = "wayland-server"
+version = "0.31.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0dde9c29be0f723a573977de51ee455bf3dfa03652730a74f9dd3b337e374d75"
+dependencies = [
+ "bitflags 2.13.2",
+ "downcast-rs",
+ "rustix",
+ "wayland-backend",
+ "wayland-scanner",
 ]
 
 [[package]]

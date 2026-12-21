@@ -1,9 +1,21 @@
 // Native Hyprland screencopy. Keep a single compositor buffer and only read
 // it between the ready event and the next copy request.
+//
+// A plain copy makes Hyprland repaint the whole output. copy_with_damage waits
+// for a real change instead, so a request can stay pending across grabs.
 use anyhow::{Context, Result, ensure};
-use std::os::fd::AsFd;
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    io::Errno,
+};
+use std::{
+    os::fd::AsFd,
+    time::{Duration, Instant},
+};
 use wayland_client::{
-    Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop,
+    Connection, Dispatch, EventQueue, QueueHandle, WEnum,
+    backend::WaylandError,
+    delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{wl_buffer, wl_output, wl_registry, wl_shm, wl_shm_pool},
 };
@@ -12,9 +24,26 @@ use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1 as Manager,
 };
 
+// Bound how long missing or incomplete damage can leave the viewer stale. Stay
+// below the 500 ms after which Hyprland announces that sharing has stopped.
+const RESCAN: Duration = Duration::from_millis(400);
+
+// In physical pixels of the captured image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Damage {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
 #[derive(Default)]
 pub struct State {
     output_id: u32,
+    removed: bool,
+    // Events of a cancelled request may already be queued. Ignore them.
+    request: u64,
+    damage: Vec<Damage>,
     format: Option<(wl_shm::Format, u32, u32, u32)>,
     done: bool,
     ready: bool,
@@ -31,7 +60,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
         _: &QueueHandle<Self>,
     ) {
         if matches!(event, wl_registry::Event::GlobalRemove { name } if name == state.output_id) {
-            state.failed = true;
+            state.removed = true;
         }
     }
 }
@@ -40,15 +69,18 @@ delegate_noop!(State: ignore wl_shm::WlShm);
 delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(State: ignore wl_buffer::WlBuffer);
 delegate_noop!(State: ignore Manager);
-impl Dispatch<Frame, ()> for State {
+impl Dispatch<Frame, u64> for State {
     fn event(
         s: &mut Self,
         _: &Frame,
         event: frame::Event,
-        _: &(),
+        request: &u64,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if *request != s.request {
+            return;
+        }
         match event {
             frame::Event::Buffer {
                 format: WEnum::Value(f),
@@ -62,12 +94,33 @@ impl Dispatch<Frame, ()> for State {
             frame::Event::Flags {
                 flags: WEnum::Value(f),
             } => s.inverted = f.contains(frame::Flags::YInvert),
+            frame::Event::Damage {
+                x,
+                y,
+                width,
+                height,
+            } => s.damage.push(Damage {
+                x,
+                y,
+                width,
+                height,
+            }),
             _ => {}
         }
     }
 }
+struct Pending {
+    frame: Frame,
+    since: Instant,
+    with_damage: bool,
+}
 pub struct Capture {
-    output_id: u32,
+    state: State,
+    pending: Option<Pending>,
+    // Damage is relative to an earlier copy, so the first one must be complete.
+    primed: bool,
+    damage_works: bool,
+    scanned: Instant,
     queue: EventQueue<State>,
     output: wl_output::WlOutput,
     manager: Manager,
@@ -83,8 +136,10 @@ pub struct Capture {
 }
 impl Capture {
     pub fn new() -> Result<Self> {
-        let conn = Connection::connect_to_env()?;
-        let (globals, queue) = registry_queue_init::<State>(&conn)?;
+        Self::with(&Connection::connect_to_env()?)
+    }
+    fn with(conn: &Connection) -> Result<Self> {
+        let (globals, queue) = registry_queue_init::<State>(conn)?;
         let q = queue.handle();
         let outputs: Vec<_> = globals
             .contents()
@@ -104,7 +159,14 @@ impl Capture {
             .context("Wayland screencopy v3 required")?;
         let shm = globals.bind(&q, 1..=1, ())?;
         Ok(Self {
-            output_id: outputs[0].name,
+            state: State {
+                output_id: outputs[0].name,
+                ..State::default()
+            },
+            pending: None,
+            primed: false,
+            damage_works: true,
+            scanned: Instant::now(),
             queue,
             output,
             manager,
@@ -112,23 +174,100 @@ impl Capture {
             buffer: None,
         })
     }
-    pub fn grab(&mut self, cursor: bool) -> Result<Image<'_>> {
+
+    /// Returns None if nothing changed within the wait. The request stays with
+    /// the compositor and the next call picks it up.
+    pub fn grab(&mut self, cursor: bool, wait: Duration) -> Result<Option<Image<'_>>> {
+        let deadline = Instant::now() + wait;
+        // Moving a hardware cursor changes the captured image without damage.
+        let mut with_damage = !cursor && self.primed && self.damage_works;
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.with_damage && (!with_damage || p.since.elapsed() >= RESCAN))
+        {
+            self.finish();
+            with_damage = false;
+        }
+        if self.pending.is_none() {
+            self.request(cursor, with_damage)?;
+        }
+        while !self.state.ready {
+            ensure!(!self.state.removed, "The shared output was removed");
+            if self.state.failed {
+                let failed = self.finish();
+                ensure!(
+                    failed.is_some_and(|p| p.with_damage),
+                    "Screen capture failed"
+                );
+                eprintln!("Damage-aware capture failed. Using full copies.");
+                self.damage_works = false;
+                self.request(cursor, false)?;
+            }
+            if !self.dispatch(deadline)? {
+                return Ok(None);
+            }
+        }
+        let with_damage = self.finish().is_some_and(|p| p.with_damage);
+        ensure!(!self.state.inverted, "Screen capture inverted");
+        self.primed = true;
+        let (_, map, _, w, h, stride) = self.buffer.as_ref().unwrap();
+        let partial = with_damage
+            && self.scanned.elapsed() < RESCAN
+            && !self.state.damage.is_empty()
+            && self.state.damage.iter().all(|d| {
+                d.width > 0
+                    && d.height > 0
+                    && d.x.checked_add(d.width).is_some_and(|end| end <= *w)
+                    && d.y.checked_add(d.height).is_some_and(|end| end <= *h)
+            });
+        if !partial {
+            self.scanned = Instant::now();
+        }
+        Ok(Some(Image {
+            pixels: map,
+            width: *w as usize,
+            height: *h as usize,
+            pitch: *stride as usize,
+            damage: partial.then_some(&self.state.damage),
+        }))
+    }
+
+    fn finish(&mut self) -> Option<Pending> {
+        let pending = self.pending.take();
+        if let Some(p) = &pending {
+            p.frame.destroy();
+        }
+        pending
+    }
+
+    fn request(&mut self, cursor: bool, with_damage: bool) -> Result<()> {
         let q = self.queue.handle();
-        let frame = self
-            .manager
-            .capture_output(cursor.into(), &self.output, &q, ());
-        let mut s = State {
-            output_id: self.output_id,
+        let mut damage = std::mem::take(&mut self.state.damage);
+        damage.clear();
+        self.state = State {
+            output_id: self.state.output_id,
+            removed: self.state.removed,
+            request: self.state.request + 1,
+            damage,
             ..State::default()
         };
-        while !s.done && !s.failed {
-            self.queue.blocking_dispatch(&mut s)?;
+        let frame =
+            self.manager
+                .capture_output(cursor.into(), &self.output, &q, self.state.request);
+        while !self.state.done && !self.state.failed && !self.state.removed {
+            self.queue.blocking_dispatch(&mut self.state)?;
         }
-        let (format, w, h, stride) = s
+        if self.state.failed || self.state.removed {
+            frame.destroy();
+            anyhow::bail!("The shared output is unavailable");
+        }
+        let (format, w, h, stride) = self
+            .state
             .format
             .context("Compositor did not offer shared-memory capture")?;
         ensure!(
-            !s.failed && crate::display::valid(w, h) && stride >= w * 4 && stride <= w * 4 + 16384,
+            crate::display::valid(w, h) && stride >= w * 4 && stride <= w * 4 + 16384,
             "Invalid capture {w}×{h} stride {stride}"
         );
         ensure!(
@@ -146,26 +285,50 @@ impl Capture {
             let map = unsafe { memmap2::Mmap::map(&file)? };
             self.buffer = Some((buffer, map, format, w, h, stride));
         }
-        let (buffer, map, old, ow, oh, os) = self.buffer.as_ref().unwrap();
+        let (buffer, _, old, ow, oh, os) = self.buffer.as_ref().unwrap();
         ensure!(
             (*old, *ow, *oh, *os) == (format, w, h, stride),
             "Display format changed"
         );
-        frame.copy(buffer);
-        while !s.ready && !s.failed {
-            self.queue.blocking_dispatch(&mut s)?;
+        if with_damage {
+            frame.copy_with_damage(buffer);
+        } else {
+            frame.copy(buffer);
         }
-        frame.destroy();
-        ensure!(
-            !s.failed && s.ready && !s.inverted,
-            "Screen capture failed or inverted"
-        );
-        Ok(Image {
-            pixels: map,
-            width: w as usize,
-            height: h as usize,
-            pitch: stride as usize,
-        })
+        self.pending = Some(Pending {
+            frame,
+            since: Instant::now(),
+            with_damage,
+        });
+        Ok(())
+    }
+
+    // Dispatch once. False means the deadline passed without any event.
+    fn dispatch(&mut self, deadline: Instant) -> Result<bool> {
+        if self.queue.dispatch_pending(&mut self.state)? > 0 {
+            return Ok(true);
+        }
+        self.queue.flush()?;
+        let Some(guard) = self.queue.prepare_read() else {
+            return Ok(true);
+        };
+        let left = deadline.saturating_duration_since(Instant::now());
+        let timeout = Timespec::try_from(left)?;
+        let fd = guard.connection_fd();
+        match poll(&mut [PollFd::new(&fd, PollFlags::IN)], Some(&timeout)) {
+            Ok(0) => return Ok(false),
+            Ok(_) => {}
+            Err(Errno::INTR) => return Ok(true),
+            Err(e) => return Err(e.into()),
+        }
+        match guard.read() {
+            Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            result => {
+                result?;
+            }
+        }
+        self.queue.dispatch_pending(&mut self.state)?;
+        Ok(true)
     }
 }
 
@@ -174,4 +337,199 @@ pub struct Image<'a> {
     pub width: usize,
     pub height: usize,
     pub pitch: usize,
+    /// None compares the whole image.
+    pub damage: Option<&'a [Damage]>,
+}
+
+// A scripted compositor. It covers replies that a healthy desktop never sends.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        os::unix::net::UnixStream,
+        sync::{Arc, Mutex},
+        thread,
+    };
+    use wayland_protocols_wlr::screencopy::v1::server::{
+        zwlr_screencopy_frame_v1::{self as frame, ZwlrScreencopyFrameV1 as Frame},
+        zwlr_screencopy_manager_v1::{self as manager, ZwlrScreencopyManagerV1 as Manager},
+    };
+    use wayland_server::{
+        Client, DataInit, Dispatch, Display, DisplayHandle, GlobalDispatch, New, Resource,
+        backend::ClientData,
+        protocol::{wl_buffer, wl_output, wl_shm, wl_shm_pool},
+    };
+
+    #[derive(Clone)]
+    enum Reply {
+        Wait,
+        Fail,
+        Damage(Vec<[u32; 4]>),
+    }
+    struct Server {
+        reply: Reply,
+        log: Arc<Mutex<Vec<&'static str>>>,
+    }
+    struct Peer;
+    impl ClientData for Peer {}
+
+    macro_rules! global {
+        ($type:ty) => {
+            impl GlobalDispatch<$type, ()> for Server {
+                fn bind(
+                    _: &mut Self,
+                    _: &DisplayHandle,
+                    _: &Client,
+                    new: New<$type>,
+                    _: &(),
+                    init: &mut DataInit<'_, Self>,
+                ) {
+                    init.init(new, ());
+                }
+            }
+        };
+    }
+    macro_rules! requests {
+        ($type:ty, |$server:ident, $object:ident, $request:ident, $init:ident| $body:expr) => {
+            impl Dispatch<$type, ()> for Server {
+                fn request(
+                    $server: &mut Self,
+                    _: &Client,
+                    $object: &$type,
+                    $request: <$type as Resource>::Request,
+                    _: &(),
+                    _: &DisplayHandle,
+                    $init: &mut DataInit<'_, Self>,
+                ) {
+                    $body
+                }
+            }
+        };
+    }
+    global!(wl_output::WlOutput);
+    global!(wl_shm::WlShm);
+    global!(Manager);
+    requests!(wl_output::WlOutput, |_s, _o, _r, _i| {});
+    requests!(wl_buffer::WlBuffer, |_s, _o, _r, _i| {});
+    requests!(wl_shm::WlShm, |_s, _o, request, init| {
+        if let wl_shm::Request::CreatePool { id, .. } = request {
+            init.init(id, ());
+        }
+    });
+    requests!(wl_shm_pool::WlShmPool, |_s, _o, request, init| {
+        if let wl_shm_pool::Request::CreateBuffer { id, .. } = request {
+            init.init(id, ());
+        }
+    });
+    requests!(Manager, |_s, _o, request, init| {
+        if let manager::Request::CaptureOutput { frame, .. } = request {
+            let frame = init.init(frame, ());
+            frame.buffer(wl_shm::Format::Xrgb8888, 256, 128, 1024);
+            frame.buffer_done();
+        }
+    });
+    requests!(Frame, |server, frame, request, _i| {
+        match request {
+            frame::Request::Copy { .. } => {
+                server.log.lock().unwrap().push("copy");
+                frame.flags(frame::Flags::empty());
+                frame.ready(0, 0, 0);
+            }
+            frame::Request::CopyWithDamage { .. } => {
+                server.log.lock().unwrap().push("damage");
+                match &server.reply {
+                    Reply::Wait => {}
+                    Reply::Fail => frame.failed(),
+                    Reply::Damage(rects) => {
+                        frame.flags(frame::Flags::empty());
+                        for [x, y, w, h] in rects {
+                            frame.damage(*x, *y, *w, *h);
+                        }
+                        frame.ready(0, 0, 0);
+                    }
+                }
+            }
+            _ => {}
+        }
+    });
+
+    fn capture(reply: Reply) -> (Capture, Arc<Mutex<Vec<&'static str>>>) {
+        let (client, stream) = UnixStream::pair().unwrap();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut server = Server {
+            reply,
+            log: log.clone(),
+        };
+        thread::spawn(move || {
+            let mut display = Display::<Server>::new().unwrap();
+            let mut handle = display.handle();
+            handle.create_global::<Server, wl_output::WlOutput, ()>(4, ());
+            handle.create_global::<Server, wl_shm::WlShm, ()>(1, ());
+            handle.create_global::<Server, Manager, ()>(3, ());
+            let peer = handle.insert_client(stream, Arc::new(Peer)).unwrap();
+            while handle.backend_handle().get_client_data(peer.id()).is_ok() {
+                display.dispatch_clients(&mut server).unwrap();
+                display.flush_clients().unwrap();
+                thread::sleep(Duration::from_millis(1));
+            }
+        });
+        let conn = Connection::from_socket(client).unwrap();
+        (Capture::with(&conn).unwrap(), log)
+    }
+    const LONG: Duration = Duration::from_secs(5);
+    const SHORT: Duration = Duration::from_millis(20);
+
+    #[test]
+    fn static_screen_returns_and_is_rescanned() {
+        let (mut capture, log) = capture(Reply::Wait);
+        assert!(capture.grab(false, LONG).unwrap().is_some());
+        let idle = Instant::now();
+        for _ in 0..3 {
+            assert!(capture.grab(false, SHORT).unwrap().is_none());
+        }
+        assert!(idle.elapsed() >= SHORT * 3);
+        // Later calls resume the same request.
+        assert_eq!(*log.lock().unwrap(), ["copy", "damage"]);
+        thread::sleep(RESCAN);
+        let image = capture.grab(false, LONG).unwrap().unwrap();
+        assert!(image.damage.is_none());
+        assert_eq!(*log.lock().unwrap(), ["copy", "damage", "copy"]);
+        assert!(capture.grab(false, SHORT).unwrap().is_none());
+    }
+    #[test]
+    fn rejected_damage_falls_back_to_copies() {
+        let (mut capture, log) = capture(Reply::Fail);
+        for _ in 0..4 {
+            let image = capture.grab(false, LONG).unwrap().unwrap();
+            assert!(image.damage.is_none());
+        }
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["copy", "damage", "copy", "copy", "copy"]
+        );
+    }
+    #[test]
+    fn only_valid_damage_limits_comparison() {
+        let damage = |rects: &[[u32; 4]]| {
+            let (mut capture, _) = capture(Reply::Damage(rects.to_vec()));
+            // The first copy has no damage to report.
+            let first = capture.grab(false, LONG).unwrap().unwrap();
+            assert!(first.damage.is_none());
+            let image = capture.grab(false, LONG).unwrap().unwrap();
+            image.damage.map(<[_]>::len)
+        };
+        assert_eq!(damage(&[[0, 0, 1, 1], [128, 64, 128, 64]]), Some(2));
+        assert_eq!(damage(&[]), None);
+        assert_eq!(damage(&[[0, 0, 1, 1], [0, 0, 0, 1]]), None);
+        assert_eq!(damage(&[[0, 0, 257, 1]]), None);
+        assert_eq!(damage(&[[u32::MAX, 0, 2, 1]]), None);
+    }
+    #[test]
+    fn composited_cursor_uses_copies() {
+        let (mut capture, log) = capture(Reply::Wait);
+        for _ in 0..3 {
+            assert!(capture.grab(true, LONG).unwrap().is_some());
+        }
+        assert_eq!(*log.lock().unwrap(), ["copy"; 3]);
+    }
 }

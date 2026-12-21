@@ -68,6 +68,15 @@ DSS_REVERSE=1 bash tests/smoke.sh
 DSS_WAYLAND_TEST=1 bash tests/smoke.sh
 ```
 
+`./desktop/install.sh --native` builds the installed binary for the CPU of this computer. On a Ryzen AI Max+ 395 (AVX-512) this shortens decoding of packed color tiles by about a third and leaves other paths unchanged. The default build runs on any x86-64 computer.
+
+To time the codec and local capture, run
+
+```sh
+cargo test --release bench:: -- --ignored --nocapture --test-threads=1
+RUSTFLAGS="-C target-cpu=native" cargo test --release bench:: -- --ignored --nocapture --test-threads=1
+```
+
 Smoke tests use isolated network namespaces, Node, Xvfb, xauth, xdotool, ImageMagick, iproute2 and a writable TMPDIR. The reverse test captures a real 5K Wayland frame and sends it to a local disposable peer. The Wayland viewer test briefly opens a window. Forward tests deliberately corrupt the final record to check authentication.
 
 Only in a disposable Hyprland session with no active monitor except FALLBACK or TIDALOCK, run `DSS_HEADLESS=1 DSS_REVERSE=1 bash tests/smoke.sh`. It creates a virtual display and verifies three authenticated keyframes through 6K on one connection.
