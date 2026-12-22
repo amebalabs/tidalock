@@ -13,9 +13,7 @@ final class AudioLink {
 
   init(_ channel: AudioChannel) {
     self.channel = channel
-    if channel == .microphone {
-      restoreInput()
-    }
+    restoreInput()
   }
 
   private func enabled(_ role: Role) -> Bool {
@@ -45,7 +43,10 @@ final class AudioLink {
   private var listener: Wire?
   private var connection: Connection?
   private var retryAfter: TimeInterval = 0
-  private(set) var status: String?
+  enum Status {
+    case message(String), sending(String), receiving
+  }
+  private(set) var status: Status?
 
   // An outgoing connect can finish after the user has stopped sharing.
   private final class Connection {
@@ -77,6 +78,10 @@ final class AudioLink {
     }
   }
 
+  func useMicrophoneAsDefault() -> Bool {
+    route.activate(current: Microphone.defaultInputUID, select: Microphone.select, explicit: true)
+  }
+
   func stop(resetRoute: Bool = false) {
     if connection != nil { restoreInput() }
     if resetRoute { route = MicrophoneRoute() }
@@ -102,14 +107,14 @@ final class AudioLink {
     let mic = channel == .microphone
     if let problem = setupProblem(sharing ? .secondary : .main) {
       listener = nil
-      status = problem
+      status = .message(problem)
       return
     }
     guard let current = app.discovery.peer, current.ip == peer.ip,
       current.info.key == pair.remoteKey, (mic ? current.info.microphone : current.info.audio) == true
     else {
       listener = nil
-      status = mic ? "Waiting for microphone on the other Mac" : "Waiting for audio on the other Mac"
+      status = .message(mic ? "Waiting for microphone on the other Mac" : "Waiting for audio on the other Mac")
       return
     }
 
@@ -127,7 +132,7 @@ final class AudioLink {
     let mute = UserDefaults.standard.bool(forKey: Self.mute)
     let attempt = Connection()
     connection = attempt
-    status = mic ? "Connecting microphone…" : "Connecting audio…"
+    status = .message(mic ? "Connecting microphone…" : "Connecting audio…")
     worker.async {
       var unsupportedRate = false
       defer {
@@ -139,11 +144,11 @@ final class AudioLink {
           if unsupportedRate { self.listener = nil }
           self.retryAfter = ProcessInfo.processInfo.systemUptime + (unsupportedRate ? 15 : 1)
           if mic {
-            self.status = sharing ? "Microphone interrupted · Retrying…" : "Check microphone input · Retrying…"
+            self.status = .message("Microphone interrupted · Retrying…")
             return
           }
-          self.status = unsupportedRate
-            ? Fault.unsupportedAudioRate.rawValue : "Audio interrupted · Retrying…"
+          self.status = .message(unsupportedRate
+            ? Fault.unsupportedAudioRate.rawValue : "Audio interrupted · Retrying…")
         }
       }
       do {
@@ -156,22 +161,19 @@ final class AudioLink {
         try attempt.attach(wire)
         let link = try Session(wire, identity: identity, peer: peer.info.key, host: sharing,
                                audioFor: video, channel: channel)
+        let inputName = device?.localizedName
         let ready: (PCMFormat) -> Void = { format in
           Logger().notice("Audio connected at \(format.rate, privacy: .public) Hz")
           DispatchQueue.main.async {
             guard self.connection === attempt else { return }
-            if mic {
-              if sharing {
-                let selected = self.route.activate(
-                  current: Microphone.defaultInputUID, select: Microphone.select)
-                self.status = selected || self.route.manual
-                  ? "Receiving microphone" : "Select Tidalock Microphone in Sound"
-              } else {
-                self.status = "Sending microphone"
-              }
-              return
+            if let inputName {
+              self.status = .sending(inputName)
+            } else if mic {
+              _ = self.route.activate(current: Microphone.defaultInputUID, select: Microphone.select)
+              self.status = .receiving
+            } else {
+              self.status = .message("Lossless PCM · \(Double(format.rate) / 1000) kHz · Stereo")
             }
-            self.status = "Lossless PCM · \(Double(format.rate) / 1000) kHz · Stereo"
           }
         }
         if mic {
@@ -275,7 +277,7 @@ extension Controller {
       _ = option("Play Remote Audio", AudioLink.play)
       menu.addItem(.sectionHeader(title: "Output · System Default"))
     }
-    if let status = audio.status { menu.addItem(.sectionHeader(title: status)) }
+    if case .message(let text) = audio.status { menu.addItem(.sectionHeader(title: text)) }
     menu.addItem(.separator())
     if role == .secondary {
       if Microphone.installed {
@@ -288,7 +290,7 @@ extension Controller {
       let send = option("Send Microphone", Microphone.send)
       // Preferences can survive a permission reset. The next click must request access.
       send.state = microphone.advertise(.main) ? .on : .off
-      send.toolTip = "Send the selected microphone during paired display sessions, including reconnects."
+      send.toolTip = "Closing the remote desktop pauses the microphone. Reopening it resumes forwarding."
       let inputs = menu.submenu("Microphone Input")
       let selected = UserDefaults.standard.string(forKey: Microphone.selection)
       func add(_ name: String, _ uid: String?) {
@@ -296,14 +298,58 @@ extension Controller {
         item.representedObject = uid
         item.state = uid == selected ? .on : .off
       }
-      add("System Default", nil)
       let devices = Microphone.sources
+      let defaultUID = Microphone.defaultInputUID
+      let name = devices.first { $0.uniqueID == defaultUID }?.localizedName
+      add(name.map { "System Default (\($0))" } ?? "System Default", nil)
       for device in devices { add(device.localizedName, device.uniqueID) }
       if let selected, !devices.contains(where: { $0.uniqueID == selected }) {
-        inputs.addItem(.sectionHeader(title: "Selected microphone disconnected"))
+        let missing = inputs.addItem(withTitle: "Disconnected Microphone", action: nil, keyEquivalent: "")
+        missing.state = .on
+        missing.isEnabled = false
+        menu.addItem(.sectionHeader(title: "Selected microphone disconnected"))
       }
     }
-    if let status = microphone.status { menu.addItem(.sectionHeader(title: status)) }
+    switch microphone.status {
+    case .sending(let name):
+      menu.addItem(.sectionHeader(title: "Sending \(name) to \(request?.info.name ?? "remote Mac")"))
+      parent.command("Stop Sending Microphone", self, #selector(stopSendingMicrophone))
+    case .receiving:
+      // Read the route when opening the menu. It can change while audio keeps arriving.
+      let current = Microphone.defaultInputUID
+      if current == Microphone.inputUID {
+        menu.addItem(.sectionHeader(title: "Receiving · Tidalock Microphone is the default input"))
+      } else {
+        menu.addItem(.sectionHeader(title: current == nil
+          ? "Receiving · Default input unavailable" : "Receiving · Another input is selected"))
+        if current != nil {
+          menu.command("Make Tidalock Microphone the Default Input", self, #selector(useMicrophoneAsDefault))
+        }
+      }
+    case .message(let text):
+      menu.addItem(.sectionHeader(title: text))
+    case nil:
+      if role == .main && microphone.advertise(.main) {
+        let text = recovery.paused ? "Microphone paused"
+          : microphoneSuspended ? "Microphone paused · Reopen the desktop to resume"
+          : "Waiting for a desktop connection"
+        menu.addItem(.sectionHeader(title: text))
+      }
+    }
+  }
+
+  @objc func stopSendingMicrophone() {
+    UserDefaults.standard.set(false, forKey: Microphone.send)
+    microphone.stop()
+  }
+
+  @objc func useMicrophoneAsDefault() {
+    guard case .receiving = microphone.status, !microphone.useMicrophoneAsDefault() else { return }
+    NSApp.activate(ignoringOtherApps: true)
+    let alert = NSAlert()
+    alert.messageText = "Couldn’t change the default input"
+    alert.informativeText = "Select Tidalock Microphone in System Settings → Sound → Input."
+    alert.runModal()
   }
 
   @objc func showMicrophoneDriver() {
@@ -321,8 +367,10 @@ extension Controller {
   }
 
   @objc func chooseMicrophone(_ item: NSMenuItem) {
+    let uid = item.representedObject as? String
+    guard uid != UserDefaults.standard.string(forKey: Microphone.selection) else { return }
     microphone.stop()
-    UserDefaults.standard.set(item.representedObject as? String, forKey: Microphone.selection)
+    UserDefaults.standard.set(uid, forKey: Microphone.selection)
   }
 
   @objc func toggleAudio(_ item: NSMenuItem) {

@@ -103,7 +103,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var reconnectDeadline: TimeInterval?
   var displayDeadline: TimeInterval?
   var sessionActivity: NSObjectProtocol?
-  var hiddenViewer = false
+  var hiddenViewer = false {
+    didSet {
+      // Close hides the window but keeps the display session connected.
+      if microphoneSuspended { microphone.stop() }
+    }
+  }
+  var microphoneSuspended: Bool { role == .main && hiddenViewer }
   var viewerMode = ViewerMode()
   var control = NSButton(checkboxWithTitle: "Allow keyboard and mouse", target: nil, action: nil)
   var alertText: String?
@@ -507,10 +513,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   func tick() {
     updateSharingPower()
     desktopMenu.poll(blocked || choosing ? nil : pairing)
-    if role == .secondary || statusItem?.button?.title.isEmpty == false {
-      let title = active?.reverseControl != nil && viewer != nil ? "  Omarchy" : host != nil ? "  Sharing" : ""
-      if statusItem?.button?.title != title { statusItem?.button?.title = title }
-    }
+    updateStatusButton()
     expireReconnectState()
     guard !blocked, !choosing, let role else { return }
     if Date().timeIntervalSince(checkedAt) > 0.75 { refreshAccess() }
@@ -519,7 +522,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let canStream = pairing != nil && ready && !sessionInactive && !sleeping
     do {
       try discovery.poll(role, ready: ready, audio: canStream && audio.advertise(role),
-                         microphone: canStream && microphone.advertise(role))
+                         microphone: canStream && !microphoneSuspended && microphone.advertise(role))
     } catch {
       discovery.reset()
       // Discovery finds new peers. A bridge address or listener can be
@@ -536,7 +539,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       restoreViewerMode()
       host?.checkCapture()
       audio.poll(self)
-      microphone.poll(self)
+      if !microphoneSuspended { microphone.poll(self) }
       viewer?.checkShortcutAccess()
       viewer?.reportActivity(away: viewerAway)
       // TCP keepalives detect a lost cable even when the desktop is still.

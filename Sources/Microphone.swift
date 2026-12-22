@@ -57,15 +57,13 @@ enum Microphone {
   static var sources: [AVCaptureDevice] {
     AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone], mediaType: .audio,
                                      position: .unspecified).devices.filter {
-      $0.uniqueID != inputUID && $0.hasMediaType(.audio)
+      $0.uniqueID != inputUID
     }
   }
 
   static func source(_ selection: String?) -> AVCaptureDevice? {
-    if let selection { return sources.first { $0.uniqueID == selection } }
-    let id = defaultInput
-    guard id != 0 else { return nil }
-    return sources.first { device($0.uniqueID) == id }
+    guard let uid = selection ?? defaultInputUID else { return nil }
+    return sources.first { $0.uniqueID == uid }
   }
 }
 
@@ -75,12 +73,12 @@ struct MicrophoneRoute {
   private let defaults: UserDefaults
   private let previous = "previousMicrophoneUID"
   private var active = false
-  private(set) var manual = false
+  private var manual = false
 
   init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
-  mutating func activate(current: String?, select: (String) -> Bool) -> Bool {
-    guard !manual, let current else { return false }
+  mutating func activate(current: String?, select: (String) -> Bool, explicit: Bool = false) -> Bool {
+    guard !manual || explicit, let current else { return false }
     if current != Microphone.inputUID {
       defaults.set(current, forKey: previous)
       guard select(Microphone.inputUID) else {
@@ -88,6 +86,7 @@ struct MicrophoneRoute {
         return false
       }
     }
+    manual = false
     active = true
     return true
   }

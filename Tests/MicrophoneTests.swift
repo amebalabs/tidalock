@@ -45,6 +45,16 @@ func microphoneTests() throws {
   precondition(choices == [2, 1, 2, 2, 9])
   print("PASS microphone recovery after relaunch and device re-enumeration")
 
+  devices["other"] = 3
+  precondition(relaunched.activate(current: "usb", select: select))
+  relaunched.restore(current: "other", select: select)
+  precondition(!relaunched.activate(current: "other", select: { _ in false }, explicit: true))
+  precondition(!relaunched.activate(current: "other", select: select))
+  precondition(relaunched.activate(current: "other", select: select, explicit: true))
+  relaunched.restore(current: virtualUID, select: select)
+  precondition(choices.suffix(3) == [2, 2, 3])
+  print("PASS explicitly reselecting Tidalock restores the latest manual input")
+
   let format = PCMFormat.microphone
   precondition(format.frames == 480 && format.bytes == 1920)
   rejects { _ = try PCMFormat(header: format.header) }

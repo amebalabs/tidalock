@@ -39,6 +39,23 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
     item.menu = menu
     statusItem = item
   }
+  func updateStatusButton() {
+    guard let button = statusItem?.button else { return }
+    let title: String
+    let label: String
+    if case .sending = microphone.status {
+      title = "  Mic On"
+      label = "Tidalock · Sending microphone to \(request?.info.name ?? "remote Mac")"
+    } else {
+      title = active?.reverseControl != nil && viewer != nil ? "  Omarchy" : host != nil ? "  Sharing" : ""
+      label = host != nil ? "Tidalock · Sharing screen" : "Tidalock"
+    }
+    guard button.title != title || button.toolTip != label else { return }
+    button.title = title
+    button.toolTip = label
+    button.setAccessibilityLabel(label)
+  }
+
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
     if menu === remoteDesktopsMenu {
