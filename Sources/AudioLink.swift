@@ -25,8 +25,11 @@ final class AudioLink {
     if role == .secondary {
       return Microphone.installed ? nil : "Install Tidalock Microphone and restart"
     }
-    return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-      ? nil : "Allow Microphone in Privacy & Security"
+    switch AVCaptureDevice.authorizationStatus(for: .audio) {
+    case .authorized: return nil
+    case .notDetermined: return "Turn on Send Microphone to request access"
+    default: return "Allow Microphone in Privacy & Security"
+    }
   }
 
   func advertise(_ role: Role) -> Bool {
@@ -270,8 +273,10 @@ extension Controller {
         menu.command("Set Up Tidalock Microphone…", self, #selector(showMicrophoneDriver))
       }
     } else {
-      option("Send Microphone", Microphone.send).toolTip =
-        "Send the selected microphone during paired display sessions, including reconnects."
+      let send = option("Send Microphone", Microphone.send)
+      // Preferences can survive a permission reset. The next click must request access.
+      send.state = microphone.advertise(.main) ? .on : .off
+      send.toolTip = "Send the selected microphone during paired display sessions, including reconnects."
       let inputs = menu.submenu("Microphone Input")
       let selected = UserDefaults.standard.string(forKey: Microphone.selection)
       func add(_ name: String, _ uid: String?) {
