@@ -11,7 +11,12 @@ final class AudioLink {
   private let channel: AudioChannel
   private var route = MicrophoneRoute()
 
-  init(_ channel: AudioChannel) { self.channel = channel }
+  init(_ channel: AudioChannel) {
+    self.channel = channel
+    if channel == .microphone {
+      restoreInput()
+    }
+  }
 
   private func enabled(_ role: Role) -> Bool {
     let key = channel == .microphone
@@ -68,12 +73,13 @@ final class AudioLink {
 
   private func restoreInput() {
     if channel == .microphone {
-      route.restore(current: Microphone.defaultInput, select: Microphone.select)
+      route.restore(current: Microphone.defaultInputUID, select: Microphone.select)
     }
   }
 
-  func stop() {
+  func stop(resetRoute: Bool = false) {
     if connection != nil { restoreInput() }
+    if resetRoute { route = MicrophoneRoute() }
     listener = nil
     connection?.stop()
     connection = nil
@@ -141,6 +147,11 @@ final class AudioLink {
         }
       }
       do {
+        // Resolve a missing input locally before opening another channel on the host.
+        let sendingMic = mic && !sharing
+        let selection = sendingMic ? UserDefaults.standard.string(forKey: Microphone.selection) : nil
+        let device = sendingMic ? Microphone.source(selection) : nil
+        if sendingMic && device == nil { throw Fault.audioUnavailable }
         let wire = try incoming ?? Wire.connect(peer.ip, listen: false, port: channel.port)
         try attempt.attach(wire)
         let link = try Session(wire, identity: identity, peer: peer.info.key, host: sharing,
@@ -151,9 +162,10 @@ final class AudioLink {
             guard self.connection === attempt else { return }
             if mic {
               if sharing {
-                let selected = self.route.activate(input: Microphone.device(Microphone.inputUID),
-                  current: Microphone.defaultInput, select: Microphone.select)
-                self.status = selected ? "Receiving microphone" : "Select Tidalock Microphone in Sound"
+                let selected = self.route.activate(
+                  current: Microphone.defaultInputUID, select: Microphone.select)
+                self.status = selected || self.route.manual
+                  ? "Receiving microphone" : "Select Tidalock Microphone in Sound"
               } else {
                 self.status = "Sending microphone"
               }
@@ -163,8 +175,12 @@ final class AudioLink {
           }
         }
         if mic {
-          if sharing { try Self.receiveMicrophone(link, ready: ready) }
-          else { try Self.sendMicrophone(link, attempt: attempt, ready: ready) }
+          if let device {
+            try Self.sendMicrophone(link, device: device, followDefault: selection == nil,
+                                    attempt: attempt, ready: ready)
+          } else {
+            try Self.receiveMicrophone(link, ready: ready)
+          }
         } else if sharing {
           if #available(macOS 14.2, *) { try Self.transmit(link, mute: mute, ready: ready) }
         } else {
@@ -185,14 +201,10 @@ final class AudioLink {
     try queue.transmit(link, start: tap.start, ready: ready)
   }
 
-  private static func sendMicrophone(_ link: Session, attempt: Connection,
-                                     ready: (PCMFormat) -> Void) throws {
-    let selection = UserDefaults.standard.string(forKey: Microphone.selection)
+  private static func sendMicrophone(_ link: Session, device: AVCaptureDevice, followDefault: Bool,
+                                     attempt: Connection, ready: (PCMFormat) -> Void) throws {
     let queue = try PCMQueue(.microphone)
     let capture = MicrophoneCapture(queue)
-    guard let device = Microphone.source(selection) else {
-      throw Fault.audioUnavailable
-    }
     defer { capture.stop() }
     try queue.transmit(link, start: {
       try attempt.checkActive()
@@ -200,7 +212,7 @@ final class AudioLink {
     }, ready: ready) {
       try attempt.checkActive()
       guard device.isConnected, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
-        selection != nil || Microphone.device(device.uniqueID) == Microphone.defaultInput
+        !followDefault || Microphone.device(device.uniqueID) == Microphone.defaultInput
       else { throw Fault.audioUnavailable }
     }
   }
@@ -296,6 +308,7 @@ extension Controller {
 
   @objc func showMicrophoneDriver() {
     guard let folder = Bundle.main.builtInPlugInsURL else { return }
+    NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
     alert.messageText = "Set Up Tidalock Microphone"
     alert.informativeText =
@@ -315,7 +328,7 @@ extension Controller {
   @objc func toggleAudio(_ item: NSMenuItem) {
     guard let key = item.representedObject as? String else { return }
     if key == Microphone.send || key == Microphone.receive {
-      microphone.stop()
+      microphone.stop(resetRoute: true)
       if key == Microphone.send && item.state != .on {
         let peer = pairing?.remoteKey
         AVCaptureDevice.requestAccess(for: .audio) { allowed in
@@ -323,6 +336,7 @@ extension Controller {
           DispatchQueue.main.async {
             guard self.pairing?.remoteKey == peer else { return }
             UserDefaults.standard.removeObject(forKey: Microphone.send)
+            NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.messageText = "Microphone Access Required"
             alert.informativeText =

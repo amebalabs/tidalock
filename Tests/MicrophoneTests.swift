@@ -2,26 +2,63 @@ import AVFoundation
 import CryptoKit
 
 func microphoneTests() throws {
-  var route = MicrophoneRoute()
-  var choices = [AudioObjectID]()
-  func select(_ id: AudioObjectID) -> Bool { choices.append(id); return true }
-  precondition(route.activate(input: 2, current: 1, select: select))
-  route.restore(current: 2, select: select)
-  route.restore(current: 2, select: select)
+  let suite = "TidalockTests.\(UUID().uuidString)"
+  let defaults = UserDefaults(suiteName: suite)!
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let virtualUID = Microphone.inputUID
+  var route = MicrophoneRoute(defaults: defaults)
+  var devices = [virtualUID: 2, "usb": 1]
+  var choices = [Int]()
+  func select(_ uid: String) -> Bool {
+    guard let id = devices[uid] else { return false }
+    choices.append(id)
+    return true
+  }
+
+  precondition(route.activate(current: "usb", select: select))
+  route.restore(current: virtualUID, select: select)
+  route.restore(current: virtualUID, select: select)
   precondition(choices == [2, 1])
-  precondition(route.activate(input: 2, current: 1, select: select))
-  route.restore(current: 3, select: select)
-  precondition(route.activate(input: 2, current: 2, select: select))
-  route.restore(current: 2, select: select)
-  precondition(!route.activate(input: 0, current: 1, select: select))
-  precondition(!route.activate(input: 2, current: 1, select: { _ in false }))
-  route.restore(current: 2, select: select)
+  precondition(route.activate(current: "usb", select: select))
+  route.restore(current: "other", select: select)
+  precondition(!route.activate(current: "other", select: select))
   precondition(choices == [2, 1, 2])
-  print("PASS microphone restoration respects manual changes and failed switches")
+  route = MicrophoneRoute(defaults: defaults)
+  precondition(route.activate(current: virtualUID, select: select))
+  route.restore(current: virtualUID, select: select)
+  precondition(!route.activate(current: "usb", select: { _ in false }))
+  route.restore(current: virtualUID, select: select)
+  precondition(choices == [2, 1, 2])
+  precondition(route.activate(current: virtualUID, select: select))
+  route.restore(current: "other", select: select)
+  precondition(!route.activate(current: "other", select: select))
+  route = MicrophoneRoute(defaults: defaults)
+  print("PASS microphone restoration respects manual changes across retries and failed switches")
+
+  precondition(route.activate(current: "usb", select: select))
+  devices.removeValue(forKey: "usb")
+  var relaunched = MicrophoneRoute(defaults: UserDefaults(suiteName: suite)!)
+  relaunched.restore(current: virtualUID, select: select)
+  devices["usb"] = 9
+  relaunched.restore(current: virtualUID, select: select)
+  relaunched.restore(current: virtualUID, select: select)
+  precondition(choices == [2, 1, 2, 2, 9])
+  print("PASS microphone recovery after relaunch and device re-enumeration")
 
   let format = PCMFormat.microphone
   precondition(format.frames == 480 && format.bytes == 1920)
   rejects { _ = try PCMFormat(header: format.header) }
+  let burst = try PCMQueue(format)
+  let large = (0..<4096).map { Float($0) / 4096 }
+  precondition(AudioWriteMono(burst.ring, large, 4096))
+  var block = Data(count: format.bytes)
+  for offset in stride(from: 0, to: 3840, by: 480) {
+    precondition(burst.read(into: &block))
+    precondition(block == large.withUnsafeBytes { Data($0[(offset * 4)..<((offset + 480) * 4)]) })
+  }
+  precondition(AudioQueued(burst.ring) == 256)
+  print("PASS large microphone callbacks retain every frame across network blocks")
+
   let source = try PCMQueue(format)
   let capture = MicrophoneCapture(source)
   let mono = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!

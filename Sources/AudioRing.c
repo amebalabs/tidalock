@@ -4,7 +4,7 @@
 #include <string.h>
 
 // Exactly one producer and one consumer. Neither Core Audio callback waits,
-// allocates, or touches the socket. Counts are stereo frames, not samples.
+// allocates, or touches the socket. Counts are frames, not samples.
 enum { Capacity = 8192, Mask = Capacity - 1 };
 struct AudioRing {
   _Atomic uint32_t write, read, underruns, drops;
@@ -85,7 +85,9 @@ bool AudioRead(AudioRing *r, float *stereo, uint32_t n) {
 }
 
 bool AudioReadMono(AudioRing *r, float *mono, uint32_t n) {
-  if (!n || n > Capacity || trim(r, 2 * n) < n) return false;
+  // A single capture callback can exceed six network blocks. Drain the whole
+  // burst here and let the receiver trim stale samples at playback.
+  if (!n || n > Capacity || AudioQueued(r) < n) return false;
   uint32_t pos = r->read;
   for (uint32_t i = 0; i < n; ++i) mono[i] = r->pcm[(pos + i) & Mask][0];
   atomic_store_explicit(&r->read, pos + n, memory_order_release);

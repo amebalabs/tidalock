@@ -746,7 +746,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     sessionActivity = nil
     let old = active
     audio.stop()
-    microphone.stop()
+    microphone.stop(resetRoute: true)
     active = nil
     old?.wire.stop()
     let reconnecting = pairing != nil && !recovery.paused

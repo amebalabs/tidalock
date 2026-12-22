@@ -84,7 +84,10 @@ final class PCMQueue {
         try link.send(Data()) // Keep silence interruptible, including on unplug.
       } else {
         // A working microphone delivers samples even during silence.
-        guard !format.mono || ProcessInfo.processInfo.systemUptime - last < 1.5 else { throw Fault.audioUnavailable }
+        // A headset may need time to switch profiles before the first block.
+        let timeout = pending == 0 ? 4.0 : 1.5
+        guard !format.mono || ProcessInfo.processInfo.systemUptime - last < timeout
+        else { throw Fault.audioUnavailable }
         Thread.sleep(forTimeInterval: 0.002)
         continue
       }

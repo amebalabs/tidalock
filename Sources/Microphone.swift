@@ -35,7 +35,20 @@ enum Microphone {
       ? id : 0
   }
 
-  static func select(_ id: AudioObjectID) -> Bool {
+  static var defaultInputUID: String? {
+    let id = defaultInput
+    guard id != 0 else { return nil }
+    var property = address(kAudioDevicePropertyDeviceUID)
+    var uid: CFString?
+    var size = UInt32(MemoryLayout<CFString?>.size)
+    let status = withUnsafeMutablePointer(to: &uid) {
+      AudioObjectGetPropertyData(id, &property, 0, nil, &size, $0)
+    }
+    return status == noErr ? uid as String? : nil
+  }
+
+  static func select(_ uid: String) -> Bool {
+    let id = device(uid)
     var property = address(kAudioHardwarePropertyDefaultInputDevice)
     var value = id
     return id != 0 && AudioObjectSetPropertyData(system, &property, 0, nil, 4, &value) == noErr
@@ -56,22 +69,39 @@ enum Microphone {
   }
 }
 
-// Owned by the main thread. Leave a subsequent choice in Sound Settings alone.
+// Core Audio object IDs can change when a device is reconnected. Save the UID
+// before switching so the next launch can also recover after an unclean exit.
 struct MicrophoneRoute {
-  private var previous: AudioObjectID?
-  private var routed: AudioObjectID?
-  mutating func activate(input: AudioObjectID, current: AudioObjectID,
-                         select: (AudioObjectID) -> Bool) -> Bool {
-    guard input != 0 else { return false }
-    if current == input { return true }
-    guard select(input) else { return false }
-    previous = current
-    routed = input
+  private let defaults: UserDefaults
+  private let previous = "previousMicrophoneUID"
+  private var active = false
+  private(set) var manual = false
+
+  init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+  mutating func activate(current: String?, select: (String) -> Bool) -> Bool {
+    guard !manual, let current else { return false }
+    if current != Microphone.inputUID {
+      defaults.set(current, forKey: previous)
+      guard select(Microphone.inputUID) else {
+        defaults.removeObject(forKey: previous)
+        return false
+      }
+    }
+    active = true
     return true
   }
-  mutating func restore(current: AudioObjectID, select: (AudioObjectID) -> Bool) {
-    defer { previous = nil; routed = nil }
-    if current == routed, let previous, previous != 0 { _ = select(previous) }
+
+  mutating func restore(current: @autoclosure () -> String?, select: (String) -> Bool) {
+    defer { active = false }
+    let uid = defaults.string(forKey: previous)
+    guard active || uid != nil, let current = current() else { return }
+    if current != Microphone.inputUID {
+      if active { manual = true }
+    } else if let uid, !select(uid) {
+      return // The previous device may still be reconnecting.
+    }
+    defaults.removeObject(forKey: previous)
   }
 }
 
