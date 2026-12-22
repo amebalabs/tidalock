@@ -147,6 +147,8 @@ Audio travels as encrypted, uncompressed 32-bit stereo PCM in 10 ms packets (abo
 
 Both Macs need a version of Tidalock with microphone forwarding. The two microphone switches are off by default and work independently of system audio.
 
+<img src="docs/audio-settings.gif" width="424" alt="Audio Settings on both Macs showing how to send an Elgato Wave:3 to Tidalock Microphone and play remote audio">
+
 1. On the shared Mac, choose **Tidalock → Audio Settings… → Set Up Tidalock Microphone…**. In Finder, copy the bundled `TidalockMicrophone.driver` (⌘C) and paste it (⌘V) into `/Library/Audio/Plug-Ins/HAL`. Approve the copy as an administrator and restart that Mac once.
 2. On the shared Mac, turn on **Audio Settings… → Use Remote Microphone**.
 3. On the viewing Mac, click **Audio…** in the local viewer’s title bar and choose **System Default** or a specific microphone under **Input**. Turn on **Send Microphone** and allow microphone access. You can also click **Send Mic** in the title bar to use the saved input. A disconnected explicit selection pauses forwarding until that device returns or you choose another.
