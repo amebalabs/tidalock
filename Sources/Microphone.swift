@@ -185,7 +185,14 @@ final class MicrophoneFeed {
     let target = queue.format.frames * AudioClock.targetBlocks
     guard AudioDeviceCreateIOProcIDWithBlock(&io, device, nil, { _, _, _, output, _ in
       AudioRenderMono(queue.ring, output, target)
-    }) == noErr, let io, AudioDeviceStart(device, io) == noErr else { throw Fault.audioUnavailable }
+    }) == noErr, let io else { throw Fault.audioUnavailable }
+    self.io = io
+    guard AudioDeviceStart(device, io) == noErr else {
+      AudioDeviceStop(device, io)
+      AudioDeviceDestroyIOProcID(device, io)
+      self.io = nil
+      throw Fault.audioUnavailable
+    }
   }
 
   deinit {
