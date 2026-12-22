@@ -230,7 +230,8 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
       keychainError()
       return
     }
-    for key in [AudioLink.share, AudioLink.play, AudioLink.mute, SharingPower.key] {
+    for key in [AudioLink.share, AudioLink.play, AudioLink.mute, SharingPower.key,
+                Microphone.send, Microphone.receive, Microphone.selection] {
       UserDefaults.standard.removeObject(forKey: key)
     }
     for binding in DesktopBinding.allCases {

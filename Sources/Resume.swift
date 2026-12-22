@@ -8,6 +8,7 @@ extension Controller {
   @objc func screenAsleep() {
     sleeping = true
     audio.stop()
+    microphone.stop()
     host?.releaseInput()
     viewer?.resignControl()
   }

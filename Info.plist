@@ -13,4 +13,5 @@
 <key>NSLocalNetworkUsageDescription</key><string>Connect to the paired computer through the Thunderbolt cable.</string>
 <key>NSScreenCaptureUsageDescription</key><string>Share your built-in or virtual display with the paired computer.</string>
 <key>NSAudioCaptureUsageDescription</key><string>Share system audio with the paired Mac during an active display session.</string>
+<key>NSMicrophoneUsageDescription</key><string>Send the selected microphone to your paired Mac while sharing a display.</string>
 </dict></plist>

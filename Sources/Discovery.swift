@@ -12,6 +12,7 @@ struct Beacon: Codable, Equatable {
   var tiles: Int? = nil
   var desktop: Int? = nil
   var audio: Bool? = nil
+  var microphone: Bool? = nil
   var uhd: Bool? = nil
   var adaptive: Bool? = nil
   var physicalKeys: Bool? = nil
@@ -50,13 +51,14 @@ final class Discovery {
   var available: Bool { udp != nil }
   var publishedReady: Bool?
   private var publishedAudio = false
+  private var publishedMic = false
   func reset() {
     listener = nil
     udp = nil
     ip = ""
     peer = nil
   }
-  func poll(_ role: Role, ready: Bool, audio: Bool = false) throws {
+  func poll(_ role: Role, ready: Bool, audio: Bool = false, microphone: Bool = false) throws {
     guard let local = try? bridgeAddress() else {
       reset()
       throw Fault.bridge
@@ -83,9 +85,11 @@ final class Discovery {
       ip = local
     }
     guard let udp else { return }
-    if publishedReady != ready || publishedAudio != audio {
+    if publishedReady != ready || publishedAudio != audio || publishedMic != microphone {
       var beacon = Beacon.local(identity.publicKey.rawRepresentation, role: role, ready: ready)
       beacon.audio = audio ? true : nil
+      beacon.microphone = microphone ? true : nil
+      publishedMic = microphone
       packet = try JSONEncoder().encode(beacon)
       publishedAudio = audio
       publishedReady = ready

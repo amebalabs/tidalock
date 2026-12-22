@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import OSLog
 
 // Only the current, approved Mac display session may start an audio channel.
@@ -7,7 +8,31 @@ final class AudioLink {
   static let share = "shareSystemAudio"
   static let play = "playRemoteAudio"
   static let mute = "muteSharedMac"
-  private static let port: UInt16 = 49381
+  private let channel: AudioChannel
+  private var route = MicrophoneRoute()
+
+  init(_ channel: AudioChannel) { self.channel = channel }
+
+  private func enabled(_ role: Role) -> Bool {
+    let key = channel == .microphone
+      ? (role == .secondary ? Microphone.receive : Microphone.send)
+      : (role == .secondary ? Self.share : Self.play)
+    return UserDefaults.standard.bool(forKey: key)
+  }
+
+  private func setupProblem(_ role: Role) -> String? {
+    guard channel == .microphone else { return nil }
+    if role == .secondary {
+      return Microphone.installed ? nil : "Install Tidalock Microphone and restart"
+    }
+    return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+      ? nil : "Allow Microphone in Privacy & Security"
+  }
+
+  func advertise(_ role: Role) -> Bool {
+    enabled(role) && setupProblem(role) == nil
+  }
+
   private let worker = DispatchQueue(label: "audio.link", qos: .userInitiated)
   private var listener: Wire?
   private var connection: Connection?
@@ -25,6 +50,11 @@ final class AudioLink {
       guard !cancelled else { throw Fault.closed }
       self.wire = wire
     }
+    func checkActive() throws {
+      lock.lock()
+      defer { lock.unlock() }
+      if cancelled { throw Fault.closed }
+    }
     func stop() {
       lock.lock()
       defer { lock.unlock() }
@@ -33,7 +63,14 @@ final class AudioLink {
     }
   }
 
+  private func restoreInput() {
+    if channel == .microphone {
+      route.restore(current: Microphone.defaultInput, select: Microphone.select)
+    }
+  }
+
   func stop() {
+    if connection != nil { restoreInput() }
     listener = nil
     connection?.stop()
     connection = nil
@@ -47,24 +84,31 @@ final class AudioLink {
       !video.nativeDisplay, video.reverseControl == nil, let pair = app.pairing,
       let peer = app.request, peer.info.key == pair.remoteKey,
       sharing || app.viewer != nil,
-      UserDefaults.standard.bool(forKey: sharing ? Self.share : Self.play)
+      enabled(sharing ? .secondary : .main)
     else { stop(); return }
     guard connection == nil, ProcessInfo.processInfo.systemUptime >= retryAfter else { return }
     // Wait for the first decoded frame, but keep audio across capture restarts.
     if sharing && app.host?.readyForAudio != true { return }
+    let channel = self.channel
+    let mic = channel == .microphone
+    if let problem = setupProblem(sharing ? .secondary : .main) {
+      listener = nil
+      status = problem
+      return
+    }
     guard let current = app.discovery.peer, current.ip == peer.ip,
-      current.info.key == pair.remoteKey, current.info.audio == true
+      current.info.key == pair.remoteKey, (mic ? current.info.microphone : current.info.audio) == true
     else {
       listener = nil
-      status = "Waiting for audio on the other Mac"
+      status = mic ? "Waiting for microphone on the other Mac" : "Waiting for audio on the other Mac"
       return
     }
 
     var accepted: Wire?
     if sharing {
-      guard #available(macOS 14.2, *) else { return }
+      if !mic { guard #available(macOS 14.2, *) else { return } }
       if listener == nil, let ip = try? bridgeAddress() {
-        listener = try? Wire.connect(ip, listen: true, port: Self.port)
+        listener = try? Wire.connect(ip, listen: true, port: channel.port)
       }
       guard let (wire, ip) = listener?.incoming(), ip == peer.ip else { return }
       accepted = wire
@@ -74,32 +118,51 @@ final class AudioLink {
     let mute = UserDefaults.standard.bool(forKey: Self.mute)
     let attempt = Connection()
     connection = attempt
-    status = "Connecting audio…"
+    status = mic ? "Connecting microphone…" : "Connecting audio…"
     worker.async {
       var unsupportedRate = false
       defer {
         attempt.stop()
         DispatchQueue.main.async { [unsupportedRate] in
           guard self.connection === attempt else { return }
+          self.restoreInput()
           self.connection = nil
           if unsupportedRate { self.listener = nil }
           self.retryAfter = ProcessInfo.processInfo.systemUptime + (unsupportedRate ? 15 : 1)
+          if mic {
+            self.status = sharing ? "Microphone interrupted · Retrying…" : "Check microphone input · Retrying…"
+            return
+          }
           self.status = unsupportedRate
             ? Fault.unsupportedAudioRate.rawValue : "Audio interrupted · Retrying…"
         }
       }
       do {
-        let wire = try incoming ?? Wire.connect(peer.ip, listen: false, port: Self.port)
+        let wire = try incoming ?? Wire.connect(peer.ip, listen: false, port: channel.port)
         try attempt.attach(wire)
-        let link = try Session(wire, identity: identity, peer: peer.info.key, host: sharing, audioFor: video)
+        let link = try Session(wire, identity: identity, peer: peer.info.key, host: sharing,
+                               audioFor: video, channel: channel)
         let ready: (PCMFormat) -> Void = { format in
-          Logger().notice("Lossless stereo connected at \(format.rate, privacy: .public) Hz")
+          Logger().notice("Audio connected at \(format.rate, privacy: .public) Hz")
           DispatchQueue.main.async {
             guard self.connection === attempt else { return }
+            if mic {
+              if sharing {
+                let selected = self.route.activate(input: Microphone.device(Microphone.inputUID),
+                  current: Microphone.defaultInput, select: Microphone.select)
+                self.status = selected ? "Receiving microphone" : "Select Tidalock Microphone in Sound"
+              } else {
+                self.status = "Sending microphone"
+              }
+              return
+            }
             self.status = "Lossless PCM · \(Double(format.rate) / 1000) kHz · Stereo"
           }
         }
-        if sharing {
+        if mic {
+          if sharing { try Self.receiveMicrophone(link, ready: ready) }
+          else { try Self.sendMicrophone(link, attempt: attempt, ready: ready) }
+        } else if sharing {
           if #available(macOS 14.2, *) { try Self.transmit(link, mute: mute, ready: ready) }
         } else {
           try Self.receive(link, ready: ready)
@@ -116,31 +179,45 @@ final class AudioLink {
     let tap = SystemAudioTap()
     defer { tap.stop() }
     let queue = try tap.prepare(mute: mute)
-    try link.send(queue.format.header)
-    guard try link.receive(limit: 1, allowIdle: false) == Session.decoded else { throw Fault.invalid }
-    // Starting the device can mute local speakers. Wait for a working viewer.
-    try link.wire.readTimeout(milliseconds: 2000)
-    try tap.start()
-    ready(queue.format)
-    var data = Data(count: queue.format.bytes)
-    var last = FrameRate.time
-    var pending = 0
+    try queue.transmit(link, start: tap.start, ready: ready)
+  }
+
+  private static func sendMicrophone(_ link: Session, attempt: Connection,
+                                     ready: (PCMFormat) -> Void) throws {
+    let selection = UserDefaults.standard.string(forKey: Microphone.selection)
+    let queue = try PCMQueue(.microphone)
+    let capture = MicrophoneCapture(queue)
+    guard let device = Microphone.source(selection) else {
+      throw Fault.audioUnavailable
+    }
+    defer { capture.stop() }
+    try queue.transmit(link, start: {
+      try attempt.checkActive()
+      try capture.start(device)
+    }, ready: ready) {
+      try attempt.checkActive()
+      guard device.isConnected, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+        selection != nil || Microphone.device(device.uniqueID) == Microphone.defaultInput
+      else { throw Fault.audioUnavailable }
+    }
+  }
+
+  private static func receiveMicrophone(_ link: Session, ready: (PCMFormat) -> Void) throws {
+    let format = PCMFormat.microphone
+    guard try link.receive(limit: 8, allowIdle: false) == format.header else { throw Fault.invalid }
+    let feed = try MicrophoneFeed()
+    try link.wire.readTimeout(milliseconds: 5000)
+    try link.send(Session.decoded)
+    var started = false
     while true {
-      if queue.read(into: &data) {
-        try link.send(data)
-      } else if FrameRate.time - last > 0.2 {
-        try link.send(Data()) // Keep silence interruptible, including on unplug.
-      } else {
-        Thread.sleep(forTimeInterval: 0.002)
-        continue
+      let packet = try link.receive(limit: format.bytes, allowIdle: false)
+      try feed.queue.enqueue(packet)
+      if !started {
+        try link.wire.readTimeout(milliseconds: 2000)
+        ready(format)
+        started = true
       }
-      last = FrameRate.time
-      pending += 1
-      // Acknowledgements limit the amount of stale audio in the TCP buffer.
-      if pending >= 4 {
-        guard try link.receive(limit: 1, allowIdle: false) == Session.decoded else { throw Fault.invalid }
-        pending -= 1
-      }
+      try link.send(Session.decoded)
     }
   }
 
@@ -171,24 +248,87 @@ extension Controller {
       return item
     }
     if role == .secondary {
-      guard #available(macOS 14.2, *) else {
-        menu.addItem(.sectionHeader(title: "Sharing requires macOS 14.2"))
-        return
+      if #available(macOS 14.2, *) {
+        let share = option("Share System Audio", AudioLink.share)
+        share.toolTip = "Share all app sounds on this Mac, including notifications. No microphone."
+        option("Mute This Mac While Streaming", AudioLink.mute).toolTip =
+          "Silence local playback only while the remote Mac is receiving audio."
+      } else {
+        menu.addItem(.sectionHeader(title: "Sharing system audio requires macOS 14.2"))
       }
-      let share = option("Share System Audio", AudioLink.share)
-      share.toolTip = "Share all app sounds on this Mac, including notifications. No microphone."
-      option("Mute This Mac While Streaming", AudioLink.mute).toolTip =
-        "Silence local playback only while the remote Mac is receiving audio."
     } else {
       _ = option("Play Remote Audio", AudioLink.play)
       menu.addItem(.sectionHeader(title: "Output · System Default"))
     }
     if let status = audio.status { menu.addItem(.sectionHeader(title: status)) }
+    menu.addItem(.separator())
+    if role == .secondary {
+      if Microphone.installed {
+        option("Use Remote Microphone", Microphone.receive).toolTip =
+          "Use Tidalock Microphone as this Mac’s default input while receiving voice."
+      } else {
+        menu.command("Set Up Tidalock Microphone…", self, #selector(showMicrophoneDriver))
+      }
+    } else {
+      option("Send Microphone", Microphone.send).toolTip =
+        "Send the selected microphone during paired display sessions, including reconnects."
+      let inputs = menu.submenu("Microphone Input")
+      let selected = UserDefaults.standard.string(forKey: Microphone.selection)
+      func add(_ name: String, _ uid: String?) {
+        let item = inputs.command(name, self, #selector(chooseMicrophone(_:)))
+        item.representedObject = uid
+        item.state = uid == selected ? .on : .off
+      }
+      add("System Default", nil)
+      let devices = Microphone.sources
+      for device in devices { add(device.localizedName, device.uniqueID) }
+      if let selected, !devices.contains(where: { $0.uniqueID == selected }) {
+        inputs.addItem(.sectionHeader(title: "Selected microphone disconnected"))
+      }
+    }
+    if let status = microphone.status { menu.addItem(.sectionHeader(title: status)) }
+  }
+
+  @objc func showMicrophoneDriver() {
+    guard let folder = Bundle.main.builtInPlugInsURL else { return }
+    let alert = NSAlert()
+    alert.messageText = "Set Up Tidalock Microphone"
+    alert.informativeText =
+      "Copy TidalockMicrophone.driver into /Library/Audio/Plug-Ins/HAL in Finder. Approve the copy as an administrator, then restart this Mac and enable Use Remote Microphone."
+    alert.addButton(withTitle: "Show Both Folders")
+    alert.addButton(withTitle: "Cancel")
+    guard alert.runModal() == .alertFirstButtonReturn else { return }
+    NSWorkspace.shared.open(URL(fileURLWithPath: "/Library/Audio/Plug-Ins/HAL"))
+    NSWorkspace.shared.activateFileViewerSelecting([folder.appendingPathComponent("TidalockMicrophone.driver")])
+  }
+
+  @objc func chooseMicrophone(_ item: NSMenuItem) {
+    microphone.stop()
+    UserDefaults.standard.set(item.representedObject as? String, forKey: Microphone.selection)
   }
 
   @objc func toggleAudio(_ item: NSMenuItem) {
     guard let key = item.representedObject as? String else { return }
-    audio.stop()
+    if key == Microphone.send || key == Microphone.receive {
+      microphone.stop()
+      if key == Microphone.send && item.state != .on {
+        let peer = pairing?.remoteKey
+        AVCaptureDevice.requestAccess(for: .audio) { allowed in
+          guard !allowed else { return }
+          DispatchQueue.main.async {
+            guard self.pairing?.remoteKey == peer else { return }
+            UserDefaults.standard.removeObject(forKey: Microphone.send)
+            let alert = NSAlert()
+            alert.messageText = "Microphone Access Required"
+            alert.informativeText =
+              "Allow Tidalock in System Settings → Privacy & Security → Microphone, then turn on Send Microphone."
+            alert.runModal()
+          }
+        }
+      }
+    } else {
+      audio.stop()
+    }
     UserDefaults.standard.set(item.state != .on, forKey: key)
   }
 }

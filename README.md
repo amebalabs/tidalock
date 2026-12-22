@@ -2,7 +2,7 @@
 
 Connect two Macs, use your Mac from Omarchy, or bring Omarchy into a Mac window over a direct Thunderbolt or USB4 connection. For Mac–Omarchy sessions, switch direction from either menu bar. Video and input stay on the cable.
 
-Using two Macs? Set up [native 4K Retina streaming](#mac-to-mac-display-and-controls) and [stereo audio](#listen-to-the-shared-mac) over the same cable.
+Using two Macs? Set up [native 4K Retina streaming](#mac-to-mac-display-and-controls), [stereo audio](#listen-to-the-shared-mac) and [microphone forwarding](#use-your-microphone-on-the-shared-mac) over the same cable.
 
 | From the Omarchy menu | Result |
 | --- | --- |
@@ -141,6 +141,19 @@ Sharing includes app sounds and notifications. The microphone stays off. Turn of
 
 Audio travels as encrypted, uncompressed 32-bit stereo PCM in 10 ms packets (about 3.1 Mbps at 48 kHz). The viewer can resample during playback to match its output device and keep the two clocks in sync.
 
+### Use your microphone on the shared Mac
+
+Both Macs need a version of Tidalock with microphone forwarding. The two microphone switches are off by default and work independently of system audio.
+
+1. On the shared Mac, choose **Tidalock → Audio → Set Up Tidalock Microphone…**. In Finder, copy the bundled `TidalockMicrophone.driver` (⌘C) and paste it (⌘V) into `/Library/Audio/Plug-Ins/HAL`. Approve the copy as an administrator and restart that Mac once.
+2. On the shared Mac, turn on **Audio → Use Remote Microphone**.
+3. On the viewing Mac, choose **Audio → Microphone Input → System Default** or a specific microphone. Turn on **Send Microphone** and allow microphone access. A disconnected explicit selection pauses forwarding until that device returns or you choose another.
+4. Start voice input in the remote app. Tidalock selects **Tidalock Microphone** as the shared Mac’s default input when samples arrive. If the app remembers a separate device, select **Tidalock Microphone** in that app and grant it microphone access.
+
+Forwarding sends encrypted 48 kHz mono audio continuously during approved Mac display sessions, even when the remote app is idle. Both switches persist across reconnects. Any app with microphone access on the shared Mac can use the virtual input. Turn off either switch to stop. Tidalock restores the previous default on disconnect if it is still available and you haven’t switched inputs yourself.
+
+The system-wide driver stays installed and supplies silence without a feed. To uninstall, turn off **Use Remote Microphone**, remove only `TidalockMicrophone.driver` from the HAL folder and restart the shared Mac.
+
 ## Build on macOS
 
 With Xcode Command Line Tools installed, run these commands from the repository root.
@@ -161,7 +174,7 @@ To pin an identity, run `security find-identity -v -p codesigning` and set `TIDA
 
 ## Compatibility and privacy
 
-The Mac app reuses the Direct Screen Sharing Keychain pairing to support existing installations. Forgetting it affects both apps. Run only one at a time. Linux stores its private pairing in `~/.local/state/tidalock/pair`. Never publish this file. The protocol uses UDP 49378 for discovery and TCP 49379 and 49380 for video and menu commands. Optional Mac-to-Mac audio uses TCP 49381 on the Thunderbolt Bridge.
+The Mac app reuses the Direct Screen Sharing Keychain pairing to support existing installations. Forgetting it affects both apps. Run only one at a time. Linux stores its private pairing in `~/.local/state/tidalock/pair`. Never publish this file. The protocol uses UDP 49378 for discovery and TCP 49379 and 49380 for video and menu commands. Optional Mac-to-Mac system audio uses TCP 49381 and microphone forwarding uses TCP 49382 on the Thunderbolt Bridge.
 
 ## Releases
 

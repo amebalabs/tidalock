@@ -5,7 +5,7 @@ set -euo pipefail
 tmp=$(mktemp -d "${TMPDIR:-.}/tidalock-sign-test.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/Scripts"
-cp Makefile "$tmp"
+cp Makefile AudioInput.entitlements "$tmp"
 cp Scripts/{development-identity,sign}.sh "$tmp/Scripts/"
 cd "$tmp"
 unset GITHUB_ACTIONS TIDALOCK_SIGN_IDENTITY MAKEFLAGS MAKEOVERRIDES
@@ -76,8 +76,10 @@ make -s "$stamp" TIDALOCK_SIGN_IDENTITY=-
 [[ $(GITHUB_ACTIONS=true bash Scripts/development-identity.sh) == - ]]
 
 bash Scripts/sign.sh Tidalock.app "$first" development
-[[ $(grep -c -- "--sign $first --timestamp=none " calls) == 6 ]]
+[[ $(grep -c -- "--sign $first --timestamp=none " calls) == 7 ]]
 grep -Fxq -- "--verify --deep --strict Tidalock.app" calls
 bash Scripts/sign.sh Tidalock.app "$release"
-[[ $(grep -c -- "--sign $release --options runtime --timestamp " calls) == 6 ]]
+[[ $(grep -c -- "--sign $release --options runtime --timestamp " calls) == 7 ]]
+grep -Fq -- '--entitlements AudioInput.entitlements Tidalock.app' calls
+grep -Fq -- 'Tidalock.app/Contents/PlugIns/TidalockMicrophone.driver' calls
 echo "PASS local identity selection, revocation checks, incremental builds and release signing flags"

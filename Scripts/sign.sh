@@ -12,7 +12,8 @@ else
   flags+=(--options runtime --timestamp)
 fi
 for target in "$version"/XPCServices/{Installer,Downloader}.xpc \
-  "$version/Autoupdate" "$version/Updater.app" "$framework" "$app"; do
+  "$version/Autoupdate" "$version/Updater.app" "$framework" "$app/Contents/PlugIns/TidalockMicrophone.driver"; do
   codesign "${flags[@]}" "$target"
 done
+codesign "${flags[@]}" --entitlements AudioInput.entitlements "$app"
 codesign --verify --deep --strict "$app"

@@ -187,6 +187,12 @@ final class Wire {
   }
 }
 
+enum AudioChannel: String {
+  case system = "DSA1"
+  case microphone = "DSI1"
+  var port: UInt16 { self == .system ? 49381 : 49382 }
+}
+
 // One ordered writer and one reader. Separate keys and counters for each direction.
 final class Session {
   let wire: Wire
@@ -201,7 +207,8 @@ final class Session {
   private(set) var reverseControl: Bool?
   init(
     _ wire: Wire, identity: Curve25519.KeyAgreement.PrivateKey, peer: Data, host: Bool,
-    offerRate: Int? = nil, offer4K: Bool = false, menu: Bool = false, audioFor video: Session? = nil
+    offerRate: Int? = nil, offer4K: Bool = false, menu: Bool = false, audioFor video: Session? = nil,
+    channel: AudioChannel = .system
   ) throws {
     self.wire = wire
     // One relative kernel timeout covers authentication and partial reads,
@@ -215,7 +222,7 @@ final class Session {
     try wire.send(mine)
     let theirs = try wire.readExactly(32)
     challenges = host ? mine + theirs : theirs + mine
-    var context = Data((video != nil ? "DSA1" : menu ? "DSM1" : "DSS4").utf8)
+    var context = Data((video != nil ? channel.rawValue : menu ? "DSM1" : "DSS4").utf8)
     // Bind this optional channel to the current display connection.
     if let video { context.append(video.challenges) }
     context.append(host ? local + peer : peer + local)

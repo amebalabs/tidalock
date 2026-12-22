@@ -58,7 +58,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   let stack = NSStackView()
   let discovery = Discovery()
   var sharingPower: SharingPower?
-  let audio = AudioLink()
+  let audio = AudioLink(.system)
+  let microphone = AudioLink(.microphone)
   let desktopMenu = DesktopMenu()
   let scalePanel = ScalePanel()
   var role = UserDefaults.standard.string(forKey: "role").flatMap(Role.init(rawValue:))
@@ -453,6 +454,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     sessionInactive = true
     sharingPower = nil
     audio.stop()
+    microphone.stop()
     host?.releaseInput()
     viewer?.resignControl()
   }
@@ -514,9 +516,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if Date().timeIntervalSince(checkedAt) > 0.75 { refreshAccess() }
     let wasAvailable = discovery.available
     let ready = !configuring && !recovery.paused
-    let audioEnabled = pairing != nil && ready && !sessionInactive && !sleeping
-      && UserDefaults.standard.bool(forKey: role == .secondary ? AudioLink.share : AudioLink.play)
-    do { try discovery.poll(role, ready: ready, audio: audioEnabled) } catch {
+    let canStream = pairing != nil && ready && !sessionInactive && !sleeping
+    do {
+      try discovery.poll(role, ready: ready, audio: canStream && audio.advertise(role),
+                         microphone: canStream && microphone.advertise(role))
+    } catch {
       discovery.reset()
       // Discovery finds new peers. A bridge address or listener can be
       // temporarily unavailable while the bound TCP stream is still healthy.
@@ -532,6 +536,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       restoreViewerMode()
       host?.checkCapture()
       audio.poll(self)
+      microphone.poll(self)
       viewer?.checkShortcutAccess()
       viewer?.reportActivity(away: viewerAway)
       // TCP keepalives detect a lost cable even when the desktop is still.
@@ -741,6 +746,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     sessionActivity = nil
     let old = active
     audio.stop()
+    microphone.stop()
     active = nil
     old?.wire.stop()
     let reconnecting = pairing != nil && !recovery.paused
@@ -792,6 +798,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   func applicationWillTerminate(_ note: Notification) {
     sharingPower = nil
     audio.stop()
+    microphone.stop()
     desktopMenu.reset()
     generation += 1
     active?.wire.stop()
