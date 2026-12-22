@@ -58,9 +58,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   let stack = NSStackView()
   let discovery = Discovery()
   var sharingPower: SharingPower?
-  let audio = AudioLink()
+  let audio = AudioLink(.system)
+  let microphone = AudioLink(.microphone)
   let desktopMenu = DesktopMenu()
   let scalePanel = ScalePanel()
+  var audioPanel: AudioPanel?
   var role = UserDefaults.standard.string(forKey: "role").flatMap(Role.init(rawValue:))
   var choosing = false
   var viewOnly = UserDefaults.standard.bool(forKey: "viewOnly") {
@@ -102,7 +104,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var reconnectDeadline: TimeInterval?
   var displayDeadline: TimeInterval?
   var sessionActivity: NSObjectProtocol?
-  var hiddenViewer = false
+  var hiddenViewer = false {
+    didSet {
+      // Close hides the window but keeps the display session connected.
+      if microphoneSuspended { microphone.stop() }
+    }
+  }
+  var microphoneSuspended: Bool { role == .main && hiddenViewer }
   var viewerMode = ViewerMode()
   var control = NSButton(checkboxWithTitle: "Allow keyboard and mouse", target: nil, action: nil)
   var alertText: String?
@@ -119,8 +127,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       saveState: { [weak self] in self?.prepareForUpdate() })
     updates?.addItems(to: main)
     if updates != nil { main.addItem(.separator()) }
-    main.command("Change Mac Role…", self, #selector(choose))
+    main.command("Audio Settings…", self, #selector(showAudioPanel))
     main.command("Virtual Display Settings…", self, #selector(showScalePanel), key: ",")
+    main.addItem(.separator())
+    main.command("Change Mac Role…", self, #selector(choose))
     main.command("Forget Computer…", self, #selector(forget))
     main.addItem(.separator())
     main.addItem(
@@ -303,6 +313,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
           model: previous?.info.model ?? "desktopcomputer", linked: previous != nil)
         row([button("Pause", #selector(togglePause))])
       }
+      if canConfigureAudio { link("Audio Settings…", #selector(showAudioPanel)) }
       link("Forget Computer…", #selector(forget))
       return
     }
@@ -453,6 +464,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     sessionInactive = true
     sharingPower = nil
     audio.stop()
+    microphone.stop()
     host?.releaseInput()
     viewer?.resignControl()
   }
@@ -505,18 +517,17 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   func tick() {
     updateSharingPower()
     desktopMenu.poll(blocked || choosing ? nil : pairing)
-    if role == .secondary || statusItem?.button?.title.isEmpty == false {
-      let title = active?.reverseControl != nil && viewer != nil ? "  Omarchy" : host != nil ? "  Sharing" : ""
-      if statusItem?.button?.title != title { statusItem?.button?.title = title }
-    }
+    updateAudioControls()
     expireReconnectState()
     guard !blocked, !choosing, let role else { return }
     if Date().timeIntervalSince(checkedAt) > 0.75 { refreshAccess() }
     let wasAvailable = discovery.available
     let ready = !configuring && !recovery.paused
-    let audioEnabled = pairing != nil && ready && !sessionInactive && !sleeping
-      && UserDefaults.standard.bool(forKey: role == .secondary ? AudioLink.share : AudioLink.play)
-    do { try discovery.poll(role, ready: ready, audio: audioEnabled) } catch {
+    let canStream = pairing != nil && ready && !sessionInactive && !sleeping
+    do {
+      try discovery.poll(role, ready: ready, audio: canStream && audio.advertise(role),
+                         microphone: canStream && !microphoneSuspended && microphone.advertise(role))
+    } catch {
       discovery.reset()
       // Discovery finds new peers. A bridge address or listener can be
       // temporarily unavailable while the bound TCP stream is still healthy.
@@ -532,6 +543,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       restoreViewerMode()
       host?.checkCapture()
       audio.poll(self)
+      if !microphoneSuspended { microphone.poll(self) }
       viewer?.checkShortcutAccess()
       viewer?.reportActivity(away: viewerAway)
       // TCP keepalives detect a lost cable even when the desktop is still.
@@ -688,6 +700,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var buttons = [button("Pause Sharing", #selector(togglePause))]
     if !session.nativeDisplay {
       buttons.append(button("Display Settings…", #selector(showScalePanel)))
+      if canConfigureAudio { buttons.append(button("Audio…", #selector(showAudioPanel))) }
     }
     row(buttons)
     window.orderOut(nil)
@@ -720,6 +733,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.viewer = try Viewer(
               session, control: answer == Data([1]), reusing: self.reconnectWindow,
               screenID: screenID)
+            if self.canConfigureAudio { self.viewer?.installAudioButtons(self) }
             self.reconnectWindow = nil
             self.reconnectDeadline = nil
           } catch {
@@ -741,6 +755,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     sessionActivity = nil
     let old = active
     audio.stop()
+    microphone.stop(resetRoute: true)
     active = nil
     old?.wire.stop()
     let reconnecting = pairing != nil && !recovery.paused
@@ -792,6 +807,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   func applicationWillTerminate(_ note: Notification) {
     sharingPower = nil
     audio.stop()
+    microphone.stop()
     desktopMenu.reset()
     generation += 1
     active?.wire.stop()

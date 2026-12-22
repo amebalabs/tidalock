@@ -4,7 +4,7 @@
 #include <string.h>
 
 // Exactly one producer and one consumer. Neither Core Audio callback waits,
-// allocates, or touches the socket. Counts are stereo frames, not samples.
+// allocates, or touches the socket. Counts are frames, not samples.
 enum { Capacity = 8192, Mask = Capacity - 1 };
 struct AudioRing {
   _Atomic uint32_t write, read, underruns, drops;
@@ -48,6 +48,10 @@ bool AudioWrite(AudioRing *r, const float *stereo, uint32_t n) {
   return push(r, stereo, NULL, n);
 }
 
+bool AudioWriteMono(AudioRing *r, const float *mono, uint32_t n) {
+  return push(r, mono, mono, n);
+}
+
 void AudioCaptureInput(AudioRing *r, const AudioBufferList *input) {
   if (!input || !input->mNumberBuffers) return;
   const AudioBuffer *b = input->mBuffers;
@@ -80,13 +84,24 @@ bool AudioRead(AudioRing *r, float *stereo, uint32_t n) {
   return true;
 }
 
-bool AudioRenderStereo(AudioRing *r, AudioBufferList *output, uint32_t n, uint32_t target) {
+bool AudioReadMono(AudioRing *r, float *mono, uint32_t n) {
+  // A single capture callback can exceed six network blocks. Drain the whole
+  // burst here and let the receiver trim stale samples at playback.
+  if (!n || n > Capacity || AudioQueued(r) < n) return false;
+  uint32_t pos = r->read;
+  for (uint32_t i = 0; i < n; ++i) mono[i] = r->pcm[(pos + i) & Mask][0];
+  atomic_store_explicit(&r->read, pos + n, memory_order_release);
+  return true;
+}
+
+static bool render(AudioRing *r, AudioBufferList *output, uint32_t n, uint32_t target, bool mono) {
   if (!output) return false;
   AudioBuffer *b = output->mBuffers;
   if (target < n) target = n;
   uint32_t queued = trim(r, target);
-  if (output->mNumberBuffers != 2 || !b[0].mData || !b[1].mData ||
-      n > b[0].mDataByteSize / 4 || n > b[1].mDataByteSize / 4 ||
+  if (output->mNumberBuffers != (mono ? 1u : 2u) || !b[0].mData || !n ||
+      b[0].mNumberChannels != 1 || n > b[0].mDataByteSize / 4 ||
+      (!mono && (!b[1].mData || n > b[1].mDataByteSize / 4)) ||
       queued < (r->primed ? n : target)) {
     for (uint32_t i = 0; i < output->mNumberBuffers; ++i)
       if (b[i].mData) memset(b[i].mData, 0, b[i].mDataByteSize);
@@ -106,12 +121,21 @@ bool AudioRenderStereo(AudioRing *r, AudioBufferList *output, uint32_t n, uint32
   r->starved = r->waiting = 0;
   r->primed = true;
   uint32_t pos = r->read;
-  float *left = b[0].mData, *right = b[1].mData;
+  float *left = b[0].mData, *right = mono ? NULL : b[1].mData;
   for (uint32_t i = 0; i < n; ++i) {
     float *p = r->pcm[(pos + i) & Mask];
     left[i] = p[0];
-    right[i] = p[1];
+    if (right) right[i] = p[1];
   }
   atomic_store_explicit(&r->read, pos + n, memory_order_release);
   return true;
+}
+
+bool AudioRenderStereo(AudioRing *r, AudioBufferList *output, uint32_t n, uint32_t target) {
+  return render(r, output, n, target, false);
+}
+
+void AudioRenderMono(AudioRing *r, AudioBufferList *output, uint32_t target) {
+  if (output && output->mNumberBuffers)
+    render(r, output, output->mBuffers[0].mDataByteSize / sizeof(float), target, true);
 }

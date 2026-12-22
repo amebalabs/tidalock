@@ -2,7 +2,7 @@
 
 Connect two Macs, use your Mac from Omarchy, or bring Omarchy into a Mac window over a direct Thunderbolt or USB4 connection. For Mac–Omarchy sessions, switch direction from either menu bar. Video and input stay on the cable.
 
-Using two Macs? Set up [native 4K Retina streaming](#mac-to-mac-display-and-controls) and [stereo audio](#listen-to-the-shared-mac) over the same cable.
+Using two Macs? Set up [native 4K Retina streaming](#mac-to-mac-display-and-controls), [stereo audio](#listen-to-the-shared-mac) and [microphone forwarding](#use-your-microphone-on-the-shared-mac) over the same cable.
 
 | From the Omarchy menu | Result |
 | --- | --- |
@@ -131,15 +131,34 @@ Plain swipes stay local. Choose **Without ⌘ Held** to reverse this, or **Never
 
 ### Listen to the shared Mac
 
-Audio is off by default. Install v0.4.0 or later on both Macs. Tidalock remembers your settings across reconnects.
+Audio is off by default. Open **Tidalock → Audio Settings…** on either Mac. You can also click **Audio…** in the viewer’s title bar. In full screen, move the pointer to the top edge to reveal the local controls. Tidalock remembers your settings across reconnects.
 
-1. On the shared Mac (macOS 14.2 or later), choose **Tidalock → Audio → Share System Audio**. Allow system audio capture if prompted.
-2. On the viewing Mac, turn on **Tidalock → Audio → Play Remote Audio**. Sound plays through the default output.
+Older versions (v0.4.0 and later) have the system audio controls in the **Audio** submenu.
+
+1. On the shared Mac (macOS 14.2 or later), enable **Share System Audio**. Allow system audio capture if prompted.
+2. On the viewing Mac, turn on **Play Remote Audio**. Sound plays through the default output.
 3. To hear sound only on the viewing Mac, enable **Mute This Mac While Streaming** on the shared Mac.
 
 Sharing includes app sounds and notifications. The microphone stays off. Turn off either audio switch to stop sound without closing the desktop.
 
 Audio travels as encrypted, uncompressed 32-bit stereo PCM in 10 ms packets (about 3.1 Mbps at 48 kHz). The viewer can resample during playback to match its output device and keep the two clocks in sync.
+
+### Use your microphone on the shared Mac
+
+Both Macs need a version of Tidalock with microphone forwarding. The two microphone switches are off by default and work independently of system audio.
+
+<img src="docs/audio-settings.gif" width="424" alt="Audio Settings on both Macs showing how to send an Elgato Wave:3 to Tidalock Microphone and play remote audio">
+
+1. On the shared Mac, choose **Tidalock → Audio Settings… → Set Up Tidalock Microphone…**. In Finder, copy the bundled `TidalockMicrophone.driver` (⌘C) and paste it (⌘V) into `/Library/Audio/Plug-Ins/HAL`. Approve the copy as an administrator and restart that Mac once.
+2. On the shared Mac, turn on **Audio Settings… → Use Remote Microphone**.
+3. On the viewing Mac, click **Audio…** in the local viewer’s title bar and choose **System Default** or a specific microphone under **Input**. Turn on **Send Microphone** and allow microphone access. You can also click **Send Mic** in the title bar to use the saved input. A disconnected explicit selection pauses forwarding until that device returns or you choose another.
+4. Start voice input in the remote app. Tidalock selects **Tidalock Microphone** as the shared Mac’s default input when samples arrive. If the app remembers a separate device, select **Tidalock Microphone** in that app and grant it microphone access.
+
+The viewing Mac shows **Mic On** in the menu bar while forwarding. Open **Audio Settings…** to see the microphone and destination. Closing the remote desktop pauses forwarding until you reopen it. Minimizing the window or switching apps keeps the microphone live during the current session. If an update reopens Tidalock with the desktop hidden, show the desktop to resume forwarding. Click **Stop Mic** in the title bar or **Stop Sending Microphone** in the menu bar to turn forwarding off across reconnects.
+
+Forwarding sends encrypted 48 kHz mono audio continuously during approved Mac display sessions, even when the remote app is idle. Any app with microphone access on the shared Mac can use the virtual input. On the shared Mac, **Audio Settings…** shows whether Tidalock Microphone is the default. Tidalock respects a manual input change across microphone retries. Choose **Use Tidalock Microphone as Default** to switch back. When forwarding stops, Tidalock restores the previous input if it’s available and Tidalock Microphone is still the default. After an unexpected quit it tries again at the next launch.
+
+The system-wide driver stays installed and supplies silence without a feed. To uninstall, turn off **Use Remote Microphone**, remove only `TidalockMicrophone.driver` from the HAL folder and restart the shared Mac.
 
 ## Build on macOS
 
@@ -161,7 +180,7 @@ To pin an identity, run `security find-identity -v -p codesigning` and set `TIDA
 
 ## Compatibility and privacy
 
-The Mac app reuses the Direct Screen Sharing Keychain pairing to support existing installations. Forgetting it affects both apps. Run only one at a time. Linux stores its private pairing in `~/.local/state/tidalock/pair`. Never publish this file. The protocol uses UDP 49378 for discovery and TCP 49379 and 49380 for video and menu commands. Optional Mac-to-Mac audio uses TCP 49381 on the Thunderbolt Bridge.
+The Mac app reuses the Direct Screen Sharing Keychain pairing to support existing installations. Forgetting it affects both apps. Run only one at a time. Linux stores its private pairing in `~/.local/state/tidalock/pair`. Never publish this file. The protocol uses UDP 49378 for discovery and TCP 49379 and 49380 for video and menu commands. Optional Mac-to-Mac system audio uses TCP 49381 and microphone forwarding uses TCP 49382 on the Thunderbolt Bridge.
 
 ## Releases
 

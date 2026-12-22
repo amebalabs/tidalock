@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.melonamin.tidalock.microphone</string>
+<key>CFBundleExecutable</key><string>TidalockMicrophone</string>
+<key>CFBundleName</key><string>Tidalock Microphone</string>
+<key>CFBundlePackageType</key><string>BNDL</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFPlugInDynamicRegistration</key><false/>
+<key>CFPlugInFactories</key><dict>
+  <key>FD3C519C-BE50-489F-A8BD-3F41EAAB81FA</key><string>MicrophoneFactory</string>
+</dict>
+<key>CFPlugInTypes</key><dict>
+  <key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key>
+  <array><string>FD3C519C-BE50-489F-A8BD-3F41EAAB81FA</string></array>
+</dict>
+</dict></plist>

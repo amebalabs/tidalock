@@ -2,7 +2,7 @@ SHELL := /bin/bash
 export MACOSX_DEPLOYMENT_TARGET = 14.0
 APP := build/bundle
 SPARKLE := -F build/sparkle -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks
-CORE := Sources/Audio.swift Sources/Pairing.swift Sources/Role.swift Sources/Discovery.swift Sources/Transport.swift Sources/Frames.swift Sources/ScreenTiles.swift Sources/Input.swift Sources/Karabiner.swift Sources/DesktopSwipe.swift Sources/Maintenance.swift Sources/VirtualScale.swift Sources/MainDisplay.swift Sources/DisplayRecovery.swift Sources/SharingPower.swift
+CORE := Sources/Audio.swift Sources/Microphone.swift Sources/Pairing.swift Sources/Role.swift Sources/Discovery.swift Sources/Transport.swift Sources/Frames.swift Sources/ScreenTiles.swift Sources/Input.swift Sources/Karabiner.swift Sources/DesktopSwipe.swift Sources/Maintenance.swift Sources/VirtualScale.swift Sources/MainDisplay.swift Sources/DisplayRecovery.swift Sources/SharingPower.swift
 .PHONY: all test clean
 all: build/app.stamp
 
@@ -28,7 +28,13 @@ build/development-identity: FORCE Scripts/development-identity.sh
 		printf '%s\n' "$$identity" > "$@"; \
 	fi
 
-build/app.stamp: build/sparkle/.verified build/development-identity Scripts/sign.sh build/AudioRing.o build/Tiles.o Sources/* Info.plist Makefile Icon.swift
+DRIVER := $(APP)/Contents/PlugIns/TidalockMicrophone.driver
+$(DRIVER)/Contents/MacOS/TidalockMicrophone: Microphone/Driver.c Microphone/Info.plist Makefile
+	@mkdir -p "$(@D)"
+	cp Microphone/Info.plist "$(DRIVER)/Contents/"
+	clang -target arm64-apple-macos14.0 -Wall -Wextra -Wno-unused-parameter -O2 -bundle -framework CoreFoundation $< -o "$@"
+
+build/app.stamp: $(DRIVER)/Contents/MacOS/TidalockMicrophone AudioInput.entitlements build/sparkle/.verified build/development-identity Scripts/sign.sh build/AudioRing.o build/Tiles.o Sources/* Info.plist Makefile Icon.swift
 	@mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
 	clang -target arm64-apple-macos14.0 -O2 -fobjc-arc -c Sources/Virtual.m -o build/Virtual.o
 	swiftc -target arm64-apple-macos14.0 -swift-version 5 -whole-module-optimization -O -import-objc-header Sources/Virtual.h Sources/*.swift build/Virtual.o build/AudioRing.o build/Tiles.o $(SPARKLE) -o "$(APP)/Contents/MacOS/Tidalock"
@@ -51,9 +57,14 @@ build/app.stamp: build/sparkle/.verified build/development-identity Scripts/sign
 	fi
 	@touch $@
 
-test: build/Tests
+test: build/Tests build/DriverTests $(DRIVER)/Contents/MacOS/TidalockMicrophone
+	build/DriverTests "$(DRIVER)"
 	bash Tests/signing.sh
 	build/Tests
+
+build/DriverTests: Tests/DriverTests.c Makefile
+	@mkdir -p build
+	clang -target arm64-apple-macos14.0 -Wall -Wextra -O2 -framework CoreFoundation $< -o $@
 
 build/Tests: build/AudioRing.o build/Tiles.o $(CORE) Tests/*.swift
 	@mkdir -p build

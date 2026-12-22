@@ -21,6 +21,7 @@ extension NSMenu {
 extension Controller: NSMenuDelegate, NSMenuItemValidation {
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     switch item.action {
+    case #selector(showAudioPanel): return canConfigureAudio
     case #selector(showScalePanel): return canScale
     case #selector(choose): return idle && !blocked
     case #selector(forget): return pairing != nil
@@ -39,6 +40,23 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
     item.menu = menu
     statusItem = item
   }
+  func updateStatusButton() {
+    guard let button = statusItem?.button else { return }
+    let title: String
+    let label: String
+    if case .sending = microphone.status {
+      title = "  Mic On"
+      label = "Tidalock · Sending microphone to \(request?.info.name ?? "remote Mac")"
+    } else {
+      title = active?.reverseControl != nil && viewer != nil ? "  Omarchy" : host != nil ? "  Sharing" : ""
+      label = host != nil ? "Tidalock · Sharing screen" : "Tidalock"
+    }
+    guard button.title != title || button.toolTip != label else { return }
+    button.title = title
+    button.toolTip = label
+    button.setAccessibilityLabel(label)
+  }
+
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
     if menu === remoteDesktopsMenu {
@@ -51,9 +69,18 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
     func add(_ title: String, _ selector: Selector) -> NSMenuItem {
       menu.command(title, self, selector)
     }
+    if canConfigureAudio, let audioHeading { menu.addItem(.sectionHeader(title: audioHeading)) }
     if viewer == nil || role != .secondary {
       add(viewer == nil ? "Open Tidalock" : "Show Remote Desktop", #selector(showApp))
     }
+    if case .sending = microphone.status {
+      add("Stop Sending Microphone", #selector(stopSendingMicrophone))
+    }
+    if pairing != nil {
+      add(recovery.paused ? "Resume" : "Pause", #selector(togglePause))
+      menu.addItem(.separator())
+    }
+    if canConfigureAudio { add("Audio Settings…", #selector(showAudioPanel)) }
     if let viewer, viewer.controlsMac {
       populateRemoteDesktops(menu.submenu(remoteDesktopsMenu.title), viewer: viewer)
       if AXIsProcessTrusted() {
@@ -79,22 +106,12 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
       item.state = UserDefaults.standard.bool(forKey: SharingPower.key) ? .on : .off
       item.toolTip = "Prevent idle sleep while ready to share. Wake the display for a paired virtual desktop."
     }
-    audioMenu(menu)
-    if pairing != nil {
-      add(recovery.paused ? "Resume" : "Pause", #selector(togglePause))
-      add("Forget Computer…", #selector(forget))
-    }
-    menu.addItem(.separator())
+    if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) }
     let status = SMAppService.mainApp.status
     if status == .requiresApproval {
       add("Approve Login Item…", #selector(loginSettings))
     } else {
       add("Open at Login", #selector(toggleLogin)).state = status == .enabled ? .on : .off
-    }
-    if idle && !blocked { add("Change Mac Role…", #selector(choose)) }
-    if let updates {
-      menu.addItem(.separator())
-      updates.addItems(to: menu)
     }
     menu.addItem(.separator())
     add("Quit Tidalock", #selector(quit))
@@ -230,13 +247,15 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
       keychainError()
       return
     }
-    for key in [AudioLink.share, AudioLink.play, AudioLink.mute, SharingPower.key] {
+    for key in [AudioLink.share, AudioLink.play, AudioLink.mute, SharingPower.key,
+                Microphone.send, Microphone.receive, Microphone.selection] {
       UserDefaults.standard.removeObject(forKey: key)
     }
     for binding in DesktopBinding.allCases {
       UserDefaults.standard.removeObject(forKey: binding.rawValue)
     }
     desktopMenu.reset()
+    audioPanel?.panel.close()
     pairing = nil
     discovery.reset()
     discovery.identity = Curve25519.KeyAgreement.PrivateKey()

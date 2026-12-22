@@ -177,6 +177,7 @@ func pixels() throws {
     try testDesktopSwipes()
     try testPresentation()
     try audioTests()
+    try microphoneTests()
     try streamingTests()
     maintenanceTests()
     try tileTests(.fourK)

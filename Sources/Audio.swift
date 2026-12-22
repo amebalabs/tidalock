@@ -4,16 +4,21 @@ import Foundation
 import OSLog
 
 // PCM1 is stereo Float32, interleaved in little-endian order. Each authenticated
-// record holds 10 ms. Keep the tap's rate if Core Audio chooses 44.1 kHz.
+// record holds 10 ms. MIC1 is mono Float32 at a fixed 48 kHz.
+// Keep the tap's rate if Core Audio chooses 44.1 kHz.
 struct PCMFormat {
   let rate: Int
+  let mono: Bool
+  static let microphone = PCMFormat()
+  private init() { rate = 48000; mono = true }
   var frames: UInt32 { UInt32(rate / 100) }
-  var bytes: Int { Int(frames) * 8 }
-  var header: Data { Data("PCM1".utf8) + withUnsafeBytes(of: UInt32(rate).bigEndian) { Data($0) } }
+  var bytes: Int { Int(frames) * (mono ? 4 : 8) }
+  var header: Data { Data((mono ? "MIC1" : "PCM1").utf8) + withUnsafeBytes(of: UInt32(rate).bigEndian) { Data($0) } }
 
   init(rate: Int) throws {
     guard [44100, 48000, 88200, 96000].contains(rate) else { throw Fault.invalid }
     self.rate = rate
+    mono = false
   }
 
   init(captureRate: Double) throws {
@@ -41,7 +46,8 @@ final class PCMQueue {
   func read(into data: inout Data) -> Bool {
     guard data.count == format.bytes else { return false }
     return data.withUnsafeMutableBytes {
-      AudioRead(ring, $0.baseAddress!.assumingMemoryBound(to: Float.self), format.frames)
+      let samples = $0.baseAddress!.assumingMemoryBound(to: Float.self)
+      return format.mono ? AudioReadMono(ring, samples, format.frames) : AudioRead(ring, samples, format.frames)
     }
   }
 
@@ -50,7 +56,48 @@ final class PCMQueue {
     try data.withUnsafeBytes { bytes in
       let samples = bytes.bindMemory(to: Float.self)
       guard samples.allSatisfy({ $0.isFinite }) else { throw Fault.invalid }
-      _ = AudioWrite(ring, samples.baseAddress!, format.frames)
+      if format.mono { AudioWriteMono(ring, samples.baseAddress!, format.frames) }
+      else { AudioWrite(ring, samples.baseAddress!, format.frames) }
+    }
+  }
+
+  func transmit(_ link: Session, start: () throws -> Void,
+                ready: (PCMFormat) -> Void, check: () throws -> Void = {}) throws {
+    try link.send(format.header)
+    guard try link.receive(limit: 1, allowIdle: false) == Session.decoded else { throw Fault.invalid }
+    // Capture only after the paired receiver has successfully opened the device.
+    try link.wire.readTimeout(milliseconds: 2000)
+    try start()
+    ready(format)
+    var data = Data(count: format.bytes)
+    var last = ProcessInfo.processInfo.systemUptime
+    var pending = 0
+    var checked = last
+    while true {
+      if ProcessInfo.processInfo.systemUptime - checked >= 0.3 {
+        try check()
+        checked = ProcessInfo.processInfo.systemUptime
+      }
+      if read(into: &data) {
+        try link.send(data)
+      } else if !format.mono && ProcessInfo.processInfo.systemUptime - last > 0.2 {
+        try link.send(Data()) // Keep silence interruptible, including on unplug.
+      } else {
+        // A working microphone delivers samples even during silence.
+        // A headset may need time to switch profiles before the first block.
+        let timeout = pending == 0 ? 4.0 : 1.5
+        guard !format.mono || ProcessInfo.processInfo.systemUptime - last < timeout
+        else { throw Fault.audioUnavailable }
+        Thread.sleep(forTimeInterval: 0.002)
+        continue
+      }
+      last = ProcessInfo.processInfo.systemUptime
+      pending += 1
+      // Acknowledgements limit the amount of stale audio in the TCP buffer.
+      if pending >= 4 {
+        guard try link.receive(limit: 1, allowIdle: false) == Session.decoded else { throw Fault.invalid }
+        pending -= 1
+      }
     }
   }
 }
@@ -77,7 +124,14 @@ final class SystemAudioTap {
   private var io: AudioDeviceIOProcID?
 
   func prepare(mute: Bool) throws -> PCMQueue {
-    let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
+    // Never return the microphone feed to the viewer or mute its virtual output.
+    var pid = getpid(), process: AudioObjectID = 0, bytes: UInt32 = 4
+    var translation = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject,
+      mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    try check(AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &translation, 4, &pid, &bytes, &process))
+    guard process != 0 else { throw Fault.audioUnavailable }
+    let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [process])
     description.name = "Tidalock System Audio"
     description.isPrivate = true
     description.muteBehavior = mute ? .mutedWhenTapped : .unmuted
