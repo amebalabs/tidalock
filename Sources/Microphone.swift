@@ -54,16 +54,32 @@ enum Microphone {
     return id != 0 && AudioObjectSetPropertyData(system, &property, 0, nil, 4, &value) == noErr
   }
 
-  static var sources: [AVCaptureDevice] {
+  static func discovery() -> AVCaptureDevice.DiscoverySession {
     AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone], mediaType: .audio,
-                                     position: .unspecified).devices.filter {
-      $0.uniqueID != inputUID
+                                     position: .unspecified)
+  }
+
+  struct InputChoice: Equatable {
+    let uid: String?
+    let name: String
+    var available = true
+
+    static func choices(_ devices: [InputChoice], system: String?, selected: String?) -> [InputChoice] {
+      let inputs = devices.filter { $0.uid != inputUID }
+      let name = inputs.first { $0.uid == system }?.name
+      var choices = [InputChoice(uid: nil, name: name.map { "System Default (\($0))" } ?? "System Default")]
+      choices += inputs
+      if let selected, !inputs.contains(where: { $0.uid == selected }) {
+        choices.append(InputChoice(uid: selected, name: "Disconnected Microphone", available: false))
+      }
+      return choices
     }
   }
 
   static func source(_ selection: String?) -> AVCaptureDevice? {
     guard let uid = selection ?? defaultInputUID else { return nil }
-    return sources.first { $0.uniqueID == uid }
+    guard uid != inputUID else { return nil }
+    return discovery().devices.first { $0.uniqueID == uid }
   }
 }
 

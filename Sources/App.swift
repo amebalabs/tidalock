@@ -62,6 +62,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   let microphone = AudioLink(.microphone)
   let desktopMenu = DesktopMenu()
   let scalePanel = ScalePanel()
+  var audioPanel: AudioPanel?
   var role = UserDefaults.standard.string(forKey: "role").flatMap(Role.init(rawValue:))
   var choosing = false
   var viewOnly = UserDefaults.standard.bool(forKey: "viewOnly") {
@@ -126,8 +127,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       saveState: { [weak self] in self?.prepareForUpdate() })
     updates?.addItems(to: main)
     if updates != nil { main.addItem(.separator()) }
-    main.command("Change Mac Role…", self, #selector(choose))
+    main.command("Audio Settings…", self, #selector(showAudioPanel))
     main.command("Virtual Display Settings…", self, #selector(showScalePanel), key: ",")
+    main.addItem(.separator())
+    main.command("Change Mac Role…", self, #selector(choose))
     main.command("Forget Computer…", self, #selector(forget))
     main.addItem(.separator())
     main.addItem(
@@ -310,6 +313,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
           model: previous?.info.model ?? "desktopcomputer", linked: previous != nil)
         row([button("Pause", #selector(togglePause))])
       }
+      if canConfigureAudio { link("Audio Settings…", #selector(showAudioPanel)) }
       link("Forget Computer…", #selector(forget))
       return
     }
@@ -513,7 +517,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   func tick() {
     updateSharingPower()
     desktopMenu.poll(blocked || choosing ? nil : pairing)
-    updateStatusButton()
+    updateAudioControls()
     expireReconnectState()
     guard !blocked, !choosing, let role else { return }
     if Date().timeIntervalSince(checkedAt) > 0.75 { refreshAccess() }
@@ -696,6 +700,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var buttons = [button("Pause Sharing", #selector(togglePause))]
     if !session.nativeDisplay {
       buttons.append(button("Display Settings…", #selector(showScalePanel)))
+      if canConfigureAudio { buttons.append(button("Audio…", #selector(showAudioPanel))) }
     }
     row(buttons)
     window.orderOut(nil)
@@ -728,6 +733,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.viewer = try Viewer(
               session, control: answer == Data([1]), reusing: self.reconnectWindow,
               screenID: screenID)
+            if self.canConfigureAudio { self.viewer?.installAudioButtons(self) }
             self.reconnectWindow = nil
             self.reconnectDeadline = nil
           } catch {

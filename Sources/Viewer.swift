@@ -240,6 +240,9 @@ final class Viewer: NSObject, NSWindowDelegate {
   private var reportedAway: Bool?
   private var lastReport: TimeInterval = 0
   let win: NSWindow
+  private var microphoneButton: NSButton?
+  private var audioAccessory: NSTitlebarAccessoryViewController?
+  private var micIcon: String?
   let surface = Surface(frame: NSRect(x: 0, y: 0, width: 960, height: 540))
   init(_ session: Session, control: Bool, reusing window: NSWindow? = nil, displayMode: Data? = nil,
        physicalKeys: Bool = false, screenID: CGDirectDisplayID? = nil) throws {
@@ -273,6 +276,43 @@ final class Viewer: NSObject, NSWindowDelegate {
     }
     surface.start()
   }
+  // Use native title-bar controls so clicks never land on the remote surface.
+  func installAudioButtons(_ app: Controller) {
+    if let name = app.request?.info.name { win.title += " · Viewing " + name }
+    let mic = NSButton(title: "Send Mic", target: app, action: #selector(Controller.toggleViewerMic))
+    let audio = NSButton(title: "Audio…", target: app, action: #selector(Controller.showAudioPanel))
+    for button in [mic, audio] {
+      button.bezelStyle = .accessoryBarAction
+      button.controlSize = .small
+    }
+    mic.widthAnchor.constraint(equalToConstant: 90).isActive = true
+    let stack = NSStackView(views: [mic, audio])
+    stack.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 8)
+    stack.setFrameSize(stack.fittingSize)
+    let accessory = NSTitlebarAccessoryViewController()
+    accessory.layoutAttribute = .right
+    accessory.view = stack
+    audioAccessory = accessory
+    win.addTitlebarAccessoryViewController(accessory)
+    microphoneButton = mic
+    updateAudioButtons(app)
+  }
+
+  func updateAudioButtons(_ app: Controller) {
+    guard let button = microphoneButton else { return }
+    let enabled = app.microphone.advertise(.main)
+    let title = enabled ? "Stop Mic" : "Send Mic"
+    let live: Bool
+    if case .sending = app.microphone.status { live = true } else { live = false }
+    let icon = live ? "mic.fill" : "mic.slash"
+    guard button.title != title || micIcon != icon else { return }
+    micIcon = icon
+    button.title = title
+    button.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
+    button.imagePosition = .imageLeading
+    button.toolTip = enabled ? "Stop sending this microphone" : "Send this Mac’s microphone to the remote Mac"
+  }
+
   // Use the foreground application's symbolic hotkey mode. There is no
   // system-wide keyboard listener. Ordinary app shortcuts need no extra grant.
   var controlsMac: Bool {
@@ -374,6 +414,9 @@ final class Viewer: NSObject, NSWindowDelegate {
     if let monitor {
       self.monitor = nil
       NSEvent.removeMonitor(monitor)
+    }
+    if let audioAccessory, let index = win.titlebarAccessoryViewControllers.firstIndex(of: audioAccessory) {
+      win.removeTitlebarAccessoryViewController(at: index)
     }
     win.delegate = nil
     surface.presenter?.stop()

@@ -6,6 +6,17 @@ func microphoneTests() throws {
   let defaults = UserDefaults(suiteName: suite)!
   defer { defaults.removePersistentDomain(forName: suite) }
   let virtualUID = Microphone.inputUID
+  typealias Choice = Microphone.InputChoice
+  let inputs = [Choice(uid: "usb", name: "Wave"), Choice(uid: "usb2", name: "Wave"),
+                Choice(uid: virtualUID, name: "Tidalock Microphone")]
+  let picker = Choice.choices(inputs, system: "usb2", selected: "usb")
+  precondition(picker.map(\.uid) == [nil, "usb", "usb2"] && picker[0].name == "System Default (Wave)")
+  let missing = Choice.choices(inputs, system: virtualUID, selected: "missing")
+  precondition(missing[0].name == "System Default")
+  precondition(missing.last?.uid == "missing" && missing.last?.available == false)
+  precondition(Choice.choices([], system: nil, selected: nil) == [Choice(uid: nil, name: "System Default")])
+  print("PASS microphone picker preserves duplicate names, missing inputs and system default")
+
   var route = MicrophoneRoute(defaults: defaults)
   var devices = [virtualUID: 2, "usb": 1]
   var choices = [Int]()
