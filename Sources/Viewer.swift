@@ -264,6 +264,8 @@ final class Viewer: NSObject, NSWindowDelegate {
     surface.canControl = control
     win.title = control ? "Tidalock" : "Tidalock — View Only"
     win.collectionBehavior = .fullScreenPrimary
+    // With title-bar accessories, AppKit can leave the separator over the full-screen video.
+    win.titlebarSeparatorStyle = .none
     win.contentView = surface
     win.contentAspectRatio = NSSize(width: 16, height: 9)
     win.isReleasedWhenClosed = false
