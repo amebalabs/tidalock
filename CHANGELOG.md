@@ -1,3 +1,31 @@
+## v0.6.0
+
+Forward a microphone from the viewing Mac to the shared Mac, with a virtual Tidalock Microphone that remote apps can use for dictation, calls and voice input. This release also brings the recent Linux capture and decode latency improvements to the stable builds.
+
+Thank you to Kirill Chufarov (@kireal) for contributing microphone forwarding, the unified Audio Settings window, input recovery and the viewer controls in [PR #6](https://github.com/amebalabs/tidalock/pull/6).
+
+### Microphone forwarding between Macs
+
+- Open **Tidalock → Audio Settings…** on either Mac to configure microphone and system audio.
+- Install the bundled `TidalockMicrophone.driver` on the shared Mac once, then enable **Use Remote Microphone**.
+- Choose **System Default** or a specific input on the viewing Mac and turn on **Send Microphone**.
+- Tidalock restores the previous input when forwarding stops and remembers explicit input choices across reconnects.
+- The viewer shows **Mic On**, **Stop Mic** and the current input route while forwarding.
+
+Microphone forwarding is opt-in, encrypted and available for Mac-to-Mac display sessions. Existing system audio and display sessions remain compatible.
+
+### Faster Omarchy sessions
+
+Linux controlled sessions now use damage-aware capture, reusable codec buffers, prioritized frame acknowledgements and fixed-grid pacing. The wire format remains compatible with earlier releases. The Omarchy installer also supports an optional `--native` build for local CPU tuning.
+
+### Upgrade
+
+Install v0.6.0 on both Macs for microphone forwarding. Tidalock requires Apple silicon and macOS 14 or later.
+
+- **Mac** — Choose **Check for Updates**, run `brew upgrade --cask melonamin/formulae/tidalock`, or [download Tidalock.zip](https://github.com/amebalabs/tidalock/releases/download/v0.6.0/Tidalock.zip).
+- **Omarchy** — Existing connections remain compatible. For a fresh install, extract the [v0.6.0 source archive](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.6.0.tar.gz) and run `./linux/desktop/install.sh` from its root.
+
+
 ## v0.5.0
 
 Keep a paired Mac available over Thunderbolt while it is plugged in, then wake its virtual display automatically when a viewer connects.
