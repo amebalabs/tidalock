@@ -1,3 +1,15 @@
+## v0.6.1
+
+This patch release removes a thin white separator that could remain across the full-screen Mac viewer after the title bar retracts.
+
+Thank you to Kirill Chufarov (@kireal) for diagnosing and fixing the AppKit title-bar separator in [PR #7](https://github.com/amebalabs/tidalock/pull/7).
+
+### Full-screen viewer
+
+- Hide the AppKit title-bar separator over the viewer video.
+- Keep the existing title-bar controls and video layout unchanged.
+
+
 ## v0.6.0
 
 Forward a microphone from the viewing Mac to the shared Mac, with a virtual Tidalock Microphone that remote apps can use for dictation, calls and voice input. This release also brings the recent Linux capture and decode latency improvements to the stable builds.
