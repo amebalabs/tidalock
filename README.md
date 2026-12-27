@@ -1,168 +1,250 @@
 # Tidalock
 
-Connect two Macs, use your Mac from Omarchy, or bring Omarchy into a Mac window over a direct Thunderbolt or USB4 connection. For Mac–Omarchy sessions, switch direction from either menu bar. Video and input stay on the cable.
+**Share a screen, keyboard and mouse between two computers over one Thunderbolt cable.**
 
-Using two Macs? Set up [native 4K Retina streaming](#mac-to-mac-display-and-controls), [stereo audio](#listen-to-the-shared-mac) and [microphone forwarding](#use-your-microphone-on-the-shared-mac) over the same cable.
+Use Tidalock to work on one Mac from another, or to go back and forth between a Mac and an [Omarchy](https://omarchy.org) PC. Everything travels over the cable, so there’s no Wi-Fi lag and no server in the middle. Pair once, and your computers reconnect whenever you plug them in.
 
-| From the Omarchy menu | Result |
-| --- | --- |
-| **Built-in display** | Work in the MacBook’s existing Spaces. |
-| **Virtual 5K display** | Add a separate 5120 × 2880 desktop to the Mac. |
-| **Share with control** | Use the Mac keyboard and pointer on Omarchy. |
-| **Share view only** | Show Omarchy without accepting remote input. |
+<img src="docs/settings-display.png" width="526" alt="Tidalock’s Display settings, with five workspace sizes from Larger Text to More Space">
 
-The Mac menu also offers full screen and disconnect. Once paired, the Mac can start viewing or controlling Omarchy immediately over the authenticated menu link. Pair only with a Mac you trust. The menu link starts at login on Omarchy. Video starts on request and reconnects after link loss until you disconnect.
+## What you can do
+
+**With two Macs**
+
+- Work on a second Mac in a sharp [4K or 5K Retina window](#mac-to-mac-display-and-controls), or in full screen.
+- [Hear its sound](#listen-to-the-shared-mac) and [use your microphone on it](#use-your-microphone-on-the-shared-mac).
+- Switch its desktops with trackpad swipes.
+
+**With a Mac and Omarchy**
+
+- Bring your Mac’s built-in display to Omarchy, or give the Mac an extra 5K desktop there.
+- View or control Omarchy from a window on your Mac, [even with no monitor attached](#use-omarchy-without-a-monitor).
+- Switch direction from the menu bar on either computer.
+
+## What you need
+
+- A Thunderbolt or USB4 **data** cable connecting the two computers directly
+- For each Mac: Apple silicon and macOS 14 or later
+- For a PC: Omarchy with the Quickshell bar
 
 ## Install
 
-Connect the computers directly with a Thunderbolt or USB4 data cable. Both ends need IPv4 on the cable interface.
-
-### macOS
-
-Tidalock requires Apple silicon and macOS 14 or later. Install from [our Homebrew tap](https://github.com/melonamin/homebrew-formulae) with one command.
+### On a Mac
 
 ```sh
 brew install --cask melonamin/formulae/tidalock
 ```
 
-Or [download Tidalock.zip](https://github.com/amebalabs/tidalock/releases/latest/download/Tidalock.zip), unzip it and drag **Tidalock.app** into Applications. The release is signed with Developer ID and notarized by Apple. Quit any development build before launching the installed app.
+Prefer to do it by hand? [Download Tidalock.zip](https://github.com/amebalabs/tidalock/releases/latest/download/Tidalock.zip), unzip it and drag **Tidalock.app** into Applications. Releases are signed, notarized by Apple and update themselves.
 
-### Omarchy
+### On Omarchy
 
-You’ll need the Quickshell bar, Rust stable, pkgconf, OpenSSL and SDL2 compatibility libraries. Extract the [v0.7.0 source archive](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.7.0.tar.gz) and run the installer from its root.
+Install Rust stable, pkgconf, OpenSSL and the SDL2 compatibility libraries. Then download and extract the [v0.7.0 source](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.7.0.tar.gz) and run this from its folder:
 
 ```sh
 ./linux/desktop/install.sh
 ```
 
-The installer builds the Rust client, adds the monitor icon beside the network indicator and sets up the menu connection at login. Screen sharing starts only on request.
+You’ll get a monitor icon in the bar, next to the network indicator. Tidalock’s menu link starts at login, but your screen is only shared when you ask.
 
-### Use Omarchy without a monitor
+## Pair your computers
 
-Install v0.2.0 or later on both computers. The v0.1.0 release requires one 5120 × 2880 output when sharing Omarchy.
-
-Pair the computers and leave your Omarchy desktop logged in. With the PC monitor unplugged, start viewing or controlling Omarchy from the Mac menu. Tidalock creates a virtual Hyprland display that follows the Mac screen hosting the viewer. Move the window to another screen or change macOS display scaling to update the desktop. Full screen gives you the closest pixel match.
-
-The virtual display stays active across disconnects to keep your windows and workspaces available. Connecting a physical monitor retires the virtual display. Tidalock then shares the physical monitor at its current resolution. This requires a running Hyprland session and does not sign you in or unlock the PC.
-
-Sharing requires one active output, wlr-screencopy v3 and, for control, virtual pointer support and access to `/dev/uinput`. See [display limits and testing](linux/README.md#headless-omarchy) for details. Mac capture still supports up to 5120 × 2880 at up to 120 Hz.
-
-### Use Omarchy keyboard shortcuts from the Mac
-
-With v0.3.0 or later on both computers, choose **Control Omarchy** and enable **Keyboard Passthrough to Omarchy** in Tidalock’s Mac menu or in **Settings… → Keyboard & Gestures**. The setting persists across reconnects. When the viewer has focus, ⌘W, ⌘Q and ⌃⌘F go to Linux. Grant Accessibility from the same menu to forward supported macOS system shortcuts. macOS can still reserve some shortcuts and media keys.
-
-Click another app to get your Mac shortcuts back. In full screen, move the pointer to the top of the screen to reach the menu and turn passthrough off. Losing focus releases held keys on Linux. View-only and Mac-to-Mac sessions keep their own behavior.
-
-If you use Karabiner-Elements 16 or later, do this once to bypass its Complex Modifications while controlling Omarchy.
-
-1. Choose **Set Up Karabiner…** in **Settings… → Keyboard & Gestures**. This adds a rule to Karabiner’s library and leaves your active profile untouched.
-2. In **Complex Modifications → Add predefined rule**, enable **Tidalock: keyboard passthrough to Omarchy**. Drag it to the top of your active profile.
-3. Return to the viewer. If your Mac maps Caps Lock to Hyper and Omarchy’s `keyd` maps `capslock = leftmeta`, hold Caps Lock and press 1 to switch to workspace 1. Switch to a Mac app to use Hyper again.
-
-Linux receives key positions on the virtual `DSS Mac keyboard`. Your Linux remapper must include that keyboard. The rule reserves F20 to carry Caps Lock presses and releases because macOS normally reports Caps Lock as a toggle. Karabiner [Simple Modifications run earlier](https://karabiner-elements.pqrs.org/docs/json/complex-modifications-manipulator-definition/to/from-event/) and still apply. To bypass one, move it into a Complex Modification below Tidalock’s rule.
-
-## Pair the computers
-
-Use a trusted cable for the first exchange. Discovery is unauthenticated. Later connections verify pinned keys and encrypt traffic. Each installation remembers one peer. Choose **Forget Computer** before switching to a different peer.
-
-### Mac and Omarchy
-
-1. Choose **Secondary Mac** on the Mac for either direction. Allow Local Network and Screen Recording for initial sharing, plus Accessibility for remote input.
-2. On Omarchy, click the monitor icon and choose **Built-in display**. Confirm **Pair & Allow** on the Mac.
-3. Switch directions from either menu. Viewing an already paired Omarchy machine does not require Mac capture permission.
-
-See the [Linux guide](linux/README.md) for network configuration, firewall rules, keyboard mapping and command-line options.
+Connect the cable and open Tidalock on both computers. You only need to do this once.
 
 ### Two Macs
 
-Install Tidalock on both Macs. Choose **Main Mac** on the viewing computer and **Secondary Mac** on the computer you want to control. Allow Local Network on both Macs and Screen Recording on the Secondary Mac. For remote input, also grant Accessibility there. Click **Connect** on the Main Mac and **Pair & Allow** on the Secondary Mac.
+1. On the Mac you’ll sit at, choose **Main Mac**.
+2. On the Mac you want to use remotely, choose **Secondary Mac**. Allow Screen Recording, plus Accessibility if you want to control it.
+3. If macOS asks for Local Network access on either Mac, allow it.
+4. Click **Connect** on the Main Mac, then **Pair & Allow** on the Secondary Mac.
 
-The Main Mac displays a virtual desktop from the Secondary Mac. Paired Macs reconnect automatically. Use **Pause** to suspend sharing.
+The Secondary Mac’s desktop opens on your Main Mac. Choose **Pause** whenever you want to stop sharing for a while.
 
-### Keep a shared Mac available
+### A Mac and Omarchy
 
-On the paired **Secondary Mac**, choose **Keep Awake on External Power** from the Tidalock menu bar icon or in **Settings… → General**. This option is off by default. When enabled, Tidalock prevents idle system sleep while the Mac is plugged in and ready to share, even before you connect the cable. The display can still sleep while waiting.
+1. On the Mac, choose **Secondary Mac**. Allow Local Network and Screen Recording, plus Accessibility if you want to control the Mac from Omarchy.
+2. On Omarchy, click the monitor icon and choose **Built-in display**.
+3. On the Mac, click **Pair & Allow**.
 
-When a paired viewer connects to a virtual desktop or returns to it, Tidalock asks macOS to wake the display. This can also keep a physical screen on and delay automatic locking. The display can sleep again when the viewer reports it is away or disconnects.
+After that, start from either menu. These are the choices on Omarchy:
 
-Pausing sharing, quitting Tidalock or switching to battery releases both power requests. **Forget Computer** resets the option.
+| Choose | To |
+| --- | --- |
+| **Built-in display** | Use the MacBook’s own screen and Spaces from Omarchy |
+| **Virtual 5K display** | Give the Mac a separate 5120 × 2880 desktop |
+| **Share with control** | Use Omarchy with the Mac’s keyboard and pointer |
+| **Share view only** | Show Omarchy on the Mac without remote input |
 
-Closing the lid can still put a MacBook to sleep. If macOS suspends the Mac completely, Tidalock cannot receive a connection until the Mac wakes. Tidalock cannot sign in or unlock the Mac.
+The [Linux guide](linux/README.md) covers network setup, firewall rules and the command line.
+
+> [!IMPORTANT]
+> Only pair with a computer you trust, over a cable you trust. A paired computer can reconnect without asking again. Tidalock remembers one computer at a time, so choose **Forget Computer…** before pairing with another.
 
 ## Mac-to-Mac display and controls
 
-### On the shared Mac (Secondary Mac)
+Open Settings with **⌘,** or from the Tidalock icon in the menu bar. Display size is set on the Mac being shared. Shortcuts and swipes are set on the Mac you’re sitting at.
 
-Open **Tidalock → Settings… → Display** (⌘,) and choose one of five Retina sizes, from **Larger Text** to **More Space**. For the sharpest text in full screen, choose the size marked **Native 2×**.
+### Choose a workspace size
 
-When both Macs support 4K streaming and the viewer’s current display mode renders at 3840 × 2160, **Larger Text** gives you a 1920 × 1080 workspace at 2×. Other modes and older peers use the 5K stream. Tidalock remembers the size separately for each stream. Reconnect after changing the viewing display to renegotiate the resolution.
+On the shared Mac, open **Settings… → Display** and pick a size, from **Larger Text** to **More Space**. For the sharpest text in full screen, choose the size marked **Native 2×**.
 
-Turn on **Use Tidalock as main display** to make the virtual desktop primary while connected. Tidalock restores the previous main display on disconnect when available.
-
-<img src="docs/virtual-scaling.gif" width="526" alt="The five Retina sizes change the desktop workspace while the main display option stays on">
-
-### On the viewing Mac (Main Mac)
-
-Click inside the viewer to send shortcuts like **⌘W** to the shared Mac. Open **Remote Desktops → Mission Control** and click **+** to add a desktop.
-
-<img src="docs/remote-desktops.png" width="268" alt="Remote Desktops menu set to send swipes while Command is held">
-
-Remote swipes are off by default. In **Settings… → Keyboard & Gestures**, set **Send Swipes to Remote Mac** to **With ⌘ Held** and allow Accessibility. Keep the pointer over the viewer and hold ⌘ before swiping.
-
-| Gesture | On the shared Mac |
-| --- | --- |
-| ⌘ + swipe left or right | Switch desktops |
-| ⌘ + swipe up | Open Mission Control |
-| ⌘ + swipe down | Show the current app’s windows |
-
-Plain swipes stay local. Choose **Without ⌘ Held** to reverse this, or **Never** to keep all swipes local.
+Turn on **Use Tidalock as main display** to put the menu bar and new windows on the shared desktop while you’re connected. Tidalock switches back when you disconnect.
 
 <details>
-<summary>Shortcut, gesture and display tips</summary>
+<summary>How 4K and 5K streaming work</summary>
 
-- In full screen, move the pointer to the top edge to reveal the viewer’s menu bar. Use **Window → Close** to close the viewer locally. View-only sessions keep input local.
-- The viewing Mac needs Accessibility for system shortcuts and remote swipes. Toggle **Send System Shortcuts to Remote Mac** from the Tidalock menu bar icon or in **Settings… → Keyboard & Gestures**. macOS reserves some shortcuts.
-- Enable the gestures in **Trackpad → More Gestures**. Swipe forwarding uses undocumented macOS events. The menu commands work even with swipes off.
-- Swipes send Control-arrow shortcuts. If the shared Mac uses F12 for Mission Control or Control-Option-←/→ for Spaces, select the matching options on the viewing Mac under **Settings… → Keyboard & Gestures**.
-- **Native 2×** matches the stream pixel for pixel at **Larger Text** (1920 × 1080) on 4K and **Default** (2560 × 1440) on 5K. If a size is unavailable, Tidalock tries Default. Manual display changes take precedence for the session. Mirrored layouts stay unchanged.
-- After sleep, wake or unlock the shared Mac. Tidalock waits for the displays to settle and retries interrupted capture.
+- Tidalock uses the 4K stream when both Macs support it and your viewing display renders at 3840 × 2160. Otherwise it uses 5K.
+- **Native 2×** is **Larger Text** (1920 × 1080) on 4K and **Default** (2560 × 1440) on 5K.
+- Each stream remembers its own size. If you change the viewing display, reconnect to update the resolution.
+- If a size isn’t available, Tidalock tries Default. If you change the display yourself, your choice stays for that session. Mirrored displays are left alone.
+
+</details>
+
+### Use shortcuts and swipes
+
+Click inside the viewer, and shortcuts like **⌘W** go to the shared Mac. To add a desktop there, choose **Remote Desktops → Mission Control** and click **+**.
+
+You can also switch desktops with your trackpad. On the Mac you’re sitting at, open **Settings… → Keyboard & Gestures**, set **Send Swipes to Remote Mac** to **With ⌘ Held** and allow Accessibility. Then keep the pointer over the viewer:
+
+| Hold ⌘ and swipe | On the shared Mac |
+| --- | --- |
+| Left or right | Switch desktops |
+| Up | Open Mission Control |
+| Down | Show the current app’s windows |
+
+Swipes without ⌘ stay on your own Mac. Prefer it the other way around? Choose **Without ⌘ Held**.
+
+<details>
+<summary>If a shortcut or swipe doesn’t work</summary>
+
+- **System shortcuts stay on your Mac:** allow Accessibility on the viewing Mac and turn on **Send System Shortcuts to Remote Mac**. macOS keeps a few shortcuts for itself.
+- **Swipes do nothing:** turn on the gestures in **System Settings → Trackpad → More Gestures**. Swipe forwarding relies on undocumented macOS events, but the **Remote Desktops** menu works either way.
+- **The shared Mac uses different shortcuts:** if it uses F12 for Mission Control or ⌃⌥← and ⌃⌥→ for desktops, select those in **Settings… → Keyboard & Gestures** on the viewing Mac.
+- **You can’t find the menu in full screen:** move the pointer to the top edge. **Window → Close** closes the viewer on your own Mac.
+- **Nothing happens at all:** check that the session isn’t view only.
+- **The picture is gone after sleep:** wake or unlock the shared Mac. Tidalock reconnects once its displays settle.
 
 </details>
 
 ### Listen to the shared Mac
 
-Audio is off by default. Open **Tidalock → Settings… → Audio** on either Mac. You can also click **Audio…** in the viewer’s title bar. In full screen, move the pointer to the top edge to reveal the local controls. Tidalock remembers your settings across reconnects.
+1. On the shared Mac, open **Settings… → Audio** and turn on **Share System Audio**. This needs macOS 14.2 or later.
+2. On the Mac you’re sitting at, open the same tab and turn on **Play Remote Audio**.
+3. To silence the shared Mac itself, turn on **Mute This Mac While Streaming** there.
 
-Older versions (v0.4.0 and later) have the system audio controls in the **Audio** submenu.
-
-1. On the shared Mac (macOS 14.2 or later), enable **Share System Audio**. Allow system audio capture if prompted.
-2. On the viewing Mac, turn on **Play Remote Audio**. Sound plays through the default output.
-3. To hear sound only on the viewing Mac, enable **Mute This Mac While Streaming** on the shared Mac.
-
-Sharing includes app sounds and notifications. The microphone stays off. Turn off either audio switch to stop sound without closing the desktop.
-
-Audio travels as encrypted, uncompressed 32-bit stereo PCM in 10 ms packets (about 3.1 Mbps at 48 kHz). The viewer can resample during playback to match its output device and keep the two clocks in sync.
+You’ll hear everything the shared Mac plays, including notifications. Audio is off until you turn it on, and Tidalock remembers your choice.
 
 ### Use your microphone on the shared Mac
 
-Both Macs need a version of Tidalock with microphone forwarding. The two microphone switches are off by default and work independently of system audio.
+Dictate, take calls or use voice input on the shared Mac with the microphone in front of you. This is separate from system audio and also off by default.
 
-<img src="docs/audio-settings.gif" width="424" alt="Audio Settings on both Macs showing how to send an Elgato Wave:3 to Tidalock Microphone and play remote audio">
+**Set up the shared Mac once**
 
-1. On the shared Mac, choose **Tidalock → Settings… → Audio → Set Up Tidalock Microphone…**. In Finder, copy the bundled `TidalockMicrophone.driver` (⌘C) and paste it (⌘V) into `/Library/Audio/Plug-Ins/HAL`. Approve the copy as an administrator and restart that Mac once.
-2. On the shared Mac, turn on **Settings… → Audio → Use Remote Microphone**.
-3. On the viewing Mac, click **Audio…** in the local viewer’s title bar and choose **System Default** or a specific microphone under **Input**. Turn on **Send Microphone** and allow microphone access. You can also click **Send Mic** in the title bar to use the saved input. A disconnected explicit selection pauses forwarding until that device returns or you choose another.
-4. Start voice input in the remote app. Tidalock selects **Tidalock Microphone** as the shared Mac’s default input when samples arrive. If the app remembers a separate device, select **Tidalock Microphone** in that app and grant it microphone access.
+1. Open **Settings… → Audio** and click **Set Up Tidalock Microphone…**, then **Show Both Folders**.
+2. Copy `TidalockMicrophone.driver` into `/Library/Audio/Plug-Ins/HAL`, approve the copy as an administrator and restart that Mac.
+3. Back in **Settings… → Audio**, turn on **Use Remote Microphone**.
 
-The viewing Mac shows **Mic On** in the menu bar while forwarding. Open **Settings… → Audio** to see the microphone and destination. Closing the remote desktop pauses forwarding until you reopen it. Minimizing the window or switching apps keeps the microphone live during the current session. If an update reopens Tidalock with the desktop hidden, show the desktop to resume forwarding. Click **Stop Mic** in the title bar or **Stop Sending Microphone** in the menu bar to turn forwarding off across reconnects.
+**Then, on the Mac you’re sitting at**
 
-Forwarding sends encrypted 48 kHz mono audio continuously during approved Mac display sessions, even when the remote app is idle. Any app with microphone access on the shared Mac can use the virtual input. On the shared Mac, **Settings… → Audio** shows whether Tidalock Microphone is the default. Tidalock respects a manual input change across microphone retries. Choose **Use Tidalock Microphone as Default** to switch back. When forwarding stops, Tidalock restores the previous input if it’s available and Tidalock Microphone is still the default. After an unexpected quit it tries again at the next launch.
+1. Click **Audio…** in the viewer’s title bar and choose a microphone.
+2. Turn on **Send Microphone** and allow microphone access.
 
-The system-wide driver stays installed and supplies silence without a feed. To uninstall, turn off **Use Remote Microphone**, remove only `TidalockMicrophone.driver` from the HAL folder and restart the shared Mac.
+The shared Mac switches to **Tidalock Microphone** when sound arrives and switches back when it stops. If an app there has its own microphone setting, choose **Tidalock Microphone** in it.
+
+Look for **Mic On** in your menu bar to know when you’re sending. To stop, click **Stop Mic** in the viewer’s title bar.
+
+> [!NOTE]
+> While the microphone is on, it sends continuously, even if no app is listening. Any app with microphone access on the shared Mac can hear it.
+
+<details>
+<summary>More about microphone forwarding</summary>
+
+- Closing the remote desktop pauses the microphone until you reopen it. Minimizing the window or switching apps doesn’t.
+- If the microphone you chose is unplugged, sending pauses until it returns or you choose another.
+- If an update reopens Tidalock with the desktop hidden, show the desktop to resume.
+- If you pick a different input on the shared Mac, Tidalock respects it. Choose **Use Tidalock Microphone as Default** in **Settings… → Audio** to switch back.
+- If Tidalock quits unexpectedly, it tries to restore the previous input the next time it opens.
+- The driver stays installed and is silent when unused. To remove it, turn off **Use Remote Microphone**, delete only `TidalockMicrophone.driver` from `/Library/Audio/Plug-Ins/HAL` and restart the shared Mac.
+
+</details>
+
+### Keep a shared Mac available
+
+On the Secondary Mac, turn on **Keep Awake on External Power** in **Settings… → General** or from the menu bar icon. While it’s plugged in and ready to share, it won’t go to sleep on its own.
+
+Tidalock can’t reach a Mac that’s fully asleep, and it can’t sign in or unlock one for you. Closing a MacBook’s lid can still put it to sleep.
+
+<details>
+<summary>What this does to the display</summary>
+
+The display can still sleep while the Mac waits. When you connect to a virtual desktop or return to it, Tidalock wakes the display, which can also keep a physical screen on and delay automatic locking. It can sleep again once you’re away or disconnected.
+
+Pausing, quitting or switching to battery turns this off for the time being. **Forget Computer…** resets the option.
+
+</details>
+
+## Using Omarchy from your Mac
+
+### Use Omarchy without a monitor
+
+Pair the computers and leave Omarchy logged in. With no monitor connected to the PC, choose **View Omarchy** or **Control Omarchy** from the Mac’s menu. Tidalock creates a virtual display that matches the Mac screen you’re viewing it on. Full screen gives you the closest pixel match.
+
+Your windows and workspaces stay put when you disconnect. If you plug in a monitor, Tidalock shares that instead. It can’t sign in to the PC or unlock it.
+
+This needs v0.2.0 or later on both computers. See [display limits and testing](linux/README.md#headless-omarchy) for the technical requirements.
+
+### Use Omarchy keyboard shortcuts from the Mac
+
+Choose **Control Omarchy**, then turn on **Keyboard Passthrough to Omarchy** in Tidalock’s menu or in **Settings… → Keyboard & Gestures**. While the viewer has focus, keys like ⌘W, ⌘Q and ⌃⌘F go to Omarchy. Allow Accessibility to send macOS system shortcuts too. macOS still keeps a few shortcuts and media keys.
+
+To get your Mac shortcuts back, click another app. In full screen, move the pointer to the top of the screen to reach the menu.
+
+This needs v0.3.0 or later on both computers.
+
+<details>
+<summary>If you use Karabiner-Elements</summary>
+
+With Karabiner-Elements 16 or later, do this once so its Complex Modifications don’t get in the way:
+
+1. In **Settings… → Keyboard & Gestures**, click **Set Up Karabiner…**. This adds a rule to Karabiner’s library without changing your profile.
+2. In Karabiner, open **Complex Modifications → Add predefined rule** and enable **Tidalock: keyboard passthrough to Omarchy**. Drag it to the top of your profile.
+3. Return to the viewer and try a shortcut. For example, if your Mac maps Caps Lock to Hyper and Omarchy’s `keyd` maps `capslock = leftmeta`, Caps Lock + 1 switches to workspace 1.
+
+Good to know:
+
+- [Simple Modifications run earlier](https://karabiner-elements.pqrs.org/docs/json/complex-modifications-manipulator-definition/to/from-event/) and still apply. To bypass one, turn it into a Complex Modification below Tidalock’s rule.
+- The rule reserves F20 to carry Caps Lock presses and releases.
+- Linux sees a keyboard called `DSS Mac keyboard`. If you use a remapper there, include that keyboard.
+
+</details>
+
+## Privacy and security
+
+- Your screen, input and audio are encrypted and stay on the cable.
+- The first pairing isn’t protected against someone tampering with the cable, so use one you trust. After that, each computer checks the other’s saved key.
+- On a Mac, the pairing is stored in your Keychain. On Linux, it’s in `~/.local/state/tidalock/pair`. Never share that file.
+
+<details>
+<summary>Ports, audio format and Direct Screen Sharing</summary>
+
+| Port | Used for |
+| --- | --- |
+| UDP 49378 | Finding the other computer |
+| TCP 49379 | Video and input |
+| TCP 49380 | Menu commands |
+| TCP 49381 | System audio between Macs |
+| TCP 49382 | Microphone between Macs |
+
+Both computers need an IPv4 address on the cable’s network interface.
+
+System audio is uncompressed 32-bit stereo, about 3.1 Mbps at 48 kHz. The microphone is sent as 48 kHz mono.
+
+The Mac app shares its Keychain pairing with Direct Screen Sharing. Forgetting it affects both apps, so run only one at a time.
+
+</details>
 
 ## Build on macOS
 
-With Xcode Command Line Tools installed, run these commands from the repository root.
+With the Xcode Command Line Tools installed, run:
 
 ```sh
 make test
@@ -170,22 +252,23 @@ make install
 open ~/Applications/Tidalock.app
 ```
 
-Local builds automatically use a valid **Apple Development** certificate and its private key from your Keychain. The first time the signed build requests access to **Tidalock pairing**, choose **Always Allow** if you trust the build. Rebuilding with the same identity lets Keychain recognize it. Switching between development and release builds can prompt again.
+Quit any other copy of Tidalock first. If macOS asks for access to **Tidalock pairing**, choose **Always Allow** if you trust the build. It can ask again when you switch between development and release builds.
 
-If you don’t have a development certificate, create one in **Xcode → Settings → Accounts → Manage Certificates**. Without one, builds fall back to ad hoc signing and may prompt again after each change.
+<details>
+<summary>Code signing</summary>
 
-When several identities are available, Tidalock checks them in fingerprint order and selects the first that passes macOS code signing and revocation checks. If macOS cannot confirm any candidate’s status, the build stops. Check your network connection and certificate validity before retrying.
+Builds use an **Apple Development** certificate from your Keychain if you have one. Without it, they’re signed ad hoc, and macOS may ask for access again after each change. You can create a certificate in **Xcode → Settings → Accounts → Manage Certificates**.
 
-To pin an identity, run `security find-identity -v -p codesigning` and set `TIDALOCK_SIGN_IDENTITY` to the 40-character fingerprint of the Apple Development entry. Pinned identities must pass the same checks. Set it to `-` for ad hoc signing. The next `make install` picks up changes without a clean build. Use `make package` for a local archive.
+If you have several certificates, Tidalock goes through them in fingerprint order and uses the first that passes macOS signing and revocation checks. If macOS can’t confirm any of them, the build stops. Check your network connection and whether the certificate is still valid.
 
-## Compatibility and privacy
+To choose one yourself, run `security find-identity -v -p codesigning` and set `TIDALOCK_SIGN_IDENTITY` to its 40-character fingerprint. It must pass the same checks. Set it to `-` for ad hoc signing. The next `make install` picks up the change.
 
-The Mac app reuses the Direct Screen Sharing Keychain pairing to support existing installations. Forgetting it affects both apps. Run only one at a time. Linux stores its private pairing in `~/.local/state/tidalock/pair`. Never publish this file. The protocol uses UDP 49378 for discovery and TCP 49379 and 49380 for video and menu commands. Optional Mac-to-Mac system audio uses TCP 49381 and microphone forwarding uses TCP 49382 on the Thunderbolt Bridge.
+Use `make package` to create a zip.
 
-## Releases
+</details>
 
-[Release builds](https://github.com/amebalabs/tidalock/releases/latest) receive signed updates through Sparkle. See the [release guide](Release/README.md) for beta builds and signing checks.
+To build the Linux client, see the [Linux guide](linux/README.md#build-and-verify). For beta builds and how releases are signed, see the [release guide](Release/README.md). What’s new is in the [changelog](CHANGELOG.md).
 
 ## Credits
 
-Based on [Direct Screen Sharing](https://github.com/jaytel0/direct-screen-sharing/tree/5e29b5fcdfb80ffe6e96e00c006fada37d942c40). The original copyright notice is preserved in the [MIT license](LICENSE).
+Tidalock is based on [Direct Screen Sharing](https://github.com/jaytel0/direct-screen-sharing/tree/5e29b5fcdfb80ffe6e96e00c006fada37d942c40) and released under the [MIT license](LICENSE), which preserves the original copyright notice.
