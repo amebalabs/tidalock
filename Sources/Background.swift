@@ -119,12 +119,11 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
     requestAccess(.input)
   }
   @objc func showSharingSetup() {
-    NSApp.activate(ignoringOtherApps: true)
+    DockIcon.activate(NSApp)
     window.makeKeyAndOrderFront(nil)
   }
   @objc func quit() { NSApp.terminate(nil) }
   @objc func showApp() {
-    NSApp.activate(ignoringOtherApps: true)
     _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
   }
   @objc func loginSettings() { SMAppService.openSystemSettingsLoginItems() }
@@ -223,7 +222,7 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
   }
   @objc func forget() {
     guard pairing != nil else { return }
-    NSApp.activate(ignoringOtherApps: true)
+    DockIcon.activate(NSApp)
     let a = NSAlert()
     a.messageText = "Forget this computer?"
     a.informativeText =

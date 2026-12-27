@@ -32,6 +32,9 @@ final class GeneralPane: SettingsPane {
   private let awake = NSButton(
     checkboxWithTitle: "Keep Awake on External Power", target: nil, action: nil)
   private lazy var awakeNote = note()
+  private let automatic = NSButton(checkboxWithTitle: "Automatically Update", target: nil, action: nil)
+  private let check = NSButton(title: "Check for Updates…", target: nil, action: nil)
+  private lazy var updatesNote = note("Updates are only available in release builds.")
 
   init(_ app: Controller) {
     self.app = app
@@ -49,8 +52,21 @@ final class GeneralPane: SettingsPane {
     awake.action = #selector(Controller.toggleKeepAwake)
     for item in [login, approve, awake, awakeNote] { content.addArrangedSubview(item) }
     content.setCustomSpacing(3, after: awake)
+    let divider = NSBox()
+    divider.boxType = .separator
+    content.addArrangedSubview(divider)
+    divider.widthAnchor.constraint(equalToConstant: Self.contentWidth).isActive = true
+    automatic.target = self
+    automatic.action = #selector(toggleUpdates)
+    check.target = app.updates
+    check.action = #selector(Updates.check)
+    for item in [automatic, check, updatesNote] { content.addArrangedSubview(item) }
   }
 
+  @objc private func toggleUpdates() {
+    app.updates?.toggle()
+    refresh()
+  }
   @objc private func toggleLogin() {
     app.toggleLogin()
     refresh()
@@ -65,6 +81,12 @@ final class GeneralPane: SettingsPane {
     awakeNote.stringValue = awake.isEnabled
       ? "Prevent idle sleep while ready to share. Wake the display for a paired virtual desktop."
       : "Available on the shared Mac once it’s paired."
+    let updates = app.updates
+    automatic.state = updates?.automatic == true ? .on : .off
+    automatic.isEnabled = updates != nil && updates?.readyToInstall != true
+    check.isEnabled = updates != nil
+    check.title = updates?.checkTitle ?? "Check for Updates…"
+    updatesNote.isHidden = updates != nil
   }
 }
 

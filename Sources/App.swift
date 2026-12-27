@@ -122,9 +122,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     Karabiner().capture(false)
     let bar = NSMenu()
     let main = bar.submenu("Tidalock")
+    main.addItem(
+      withTitle: "About Tidalock", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+      keyEquivalent: "")
+    main.addItem(.separator())
     updates = Updates(
       canRestart: { [weak self] in self?.safeToRestart ?? false },
       saveState: { [weak self] in self?.prepareForUpdate() })
+    updates?.changed = { [weak self] in self?.settings?.refresh() }
     updates?.addItems(to: main)
     if updates != nil { main.addItem(.separator()) }
     main.command("Settings…", self, #selector(showSettings), key: ",")
@@ -133,9 +138,21 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     main.command("Forget Computer…", self, #selector(forget))
     main.addItem(.separator())
     main.addItem(
+      withTitle: "Hide Tidalock", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+    main.addItem(
+      withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)),
+      keyEquivalent: "h"
+    ).keyEquivalentModifierMask = [.command, .option]
+    main.addItem(
+      withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)),
+      keyEquivalent: "")
+    main.addItem(.separator())
+    main.addItem(
       withTitle: "Quit Tidalock", action: #selector(NSApplication.terminate(_:)),
       keyEquivalent: "q")
     let view = bar.submenu("Window")
+    view.addItem(
+      withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     view.addItem(
       withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)),
       keyEquivalent: "f"
@@ -440,6 +457,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   func applicationWillResignActive(_ note: Notification) { viewer?.resignControl() }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
+    DockIcon.activate(sender)
     relaunch = nil
     hiddenViewer = false
     if let viewer, !waiting {
@@ -515,6 +533,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     sharingPower.set(mode, afterSystemWake: afterSystemWake)
   }
   func tick() {
+    DockIcon.update(NSApp)
     updateSharingPower()
     desktopMenu.poll(blocked || choosing ? nil : pairing)
     updateAudioControls()
@@ -665,7 +684,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       return
     }
     window.makeKeyAndOrderFront(nil)
-    NSApp.activate(ignoringOtherApps: true)
+    DockIcon.activate(NSApp)
     heading(
       "Pair with this computer?",
       "\(peer.info.name) will be able to reconnect and access this Mac automatically whenever both apps are running over Thunderbolt."

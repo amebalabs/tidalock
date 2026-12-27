@@ -119,7 +119,7 @@ final class Surface: NSView {
               Controller.shared.viewer?.updateShortcuts()
               self.refreshDisplay()
               if !self.resuming && state?.background != true {
-                NSApp.activate(ignoringOtherApps: true)
+                DockIcon.activate(NSApp)
               }
               Controller.shared.viewerMode.restore()
               Controller.shared.restoreViewerMode()

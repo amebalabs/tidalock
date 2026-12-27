@@ -4,7 +4,7 @@ import AVFoundation
 extension Controller {
   @objc func useMicrophoneAsDefault() {
     guard case .receiving = microphone.status, !microphone.useMicrophoneAsDefault() else { return }
-    NSApp.activate(ignoringOtherApps: true)
+    DockIcon.activate(NSApp)
     let alert = NSAlert()
     alert.messageText = "Couldn’t change the default input"
     alert.informativeText = "Select Tidalock Microphone in System Settings → Sound → Input."
@@ -13,7 +13,7 @@ extension Controller {
 
   @objc func showMicrophoneDriver() {
     guard let folder = Bundle.main.builtInPlugInsURL else { return }
-    NSApp.activate(ignoringOtherApps: true)
+    DockIcon.activate(NSApp)
     let alert = NSAlert()
     alert.messageText = "Set Up Tidalock Microphone"
     alert.informativeText =
@@ -57,7 +57,7 @@ extension Controller {
             UserDefaults.standard.set(true, forKey: Microphone.send)
           } else {
             UserDefaults.standard.removeObject(forKey: Microphone.send)
-            NSApp.activate(ignoringOtherApps: true)
+            DockIcon.activate(NSApp)
             let alert = NSAlert()
             alert.messageText = "Microphone Access Required"
             alert.informativeText =
