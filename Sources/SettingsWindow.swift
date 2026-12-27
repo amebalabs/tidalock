@@ -183,7 +183,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     let current = window.isVisible ? Self.display(of: window.screen) : nil
     if current == nil || (display != nil && current != display) { center(on: display) }
     openedOn = display
-    NSApp.activate(ignoringOtherApps: true)
+    DockIcon.activate(NSApp)
     window.makeKeyAndOrderFront(nil)
   }
 
