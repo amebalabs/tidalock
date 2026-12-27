@@ -62,7 +62,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   let microphone = AudioLink(.microphone)
   let desktopMenu = DesktopMenu()
   let scalePanel = ScalePanel()
-  var audioPanel: AudioPanel?
+  var settings: SettingsWindow?
   var role = UserDefaults.standard.string(forKey: "role").flatMap(Role.init(rawValue:))
   var choosing = false
   var viewOnly = UserDefaults.standard.bool(forKey: "viewOnly") {
@@ -127,8 +127,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       saveState: { [weak self] in self?.prepareForUpdate() })
     updates?.addItems(to: main)
     if updates != nil { main.addItem(.separator()) }
-    main.command("Audio Settings…", self, #selector(showAudioPanel))
-    main.command("Virtual Display Settings…", self, #selector(showScalePanel), key: ",")
+    main.command("Settings…", self, #selector(showSettings), key: ",")
     main.addItem(.separator())
     main.command("Change Mac Role…", self, #selector(choose))
     main.command("Forget Computer…", self, #selector(forget))
@@ -247,7 +246,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   @objc func choose() {
     guard idle else { return }
-    scalePanel.close()
     if pairing != nil {
       forget()
       guard pairing == nil else { return }
@@ -270,6 +268,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     home()
   }
   @objc func home() {
+    defer { settings?.refresh() }
     idle = true
     configuring = false
     alertText = nil
@@ -436,6 +435,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   func applicationDidBecomeActive(_ note: Notification) {
     refreshAccess()
     viewer?.updateShortcuts()
+    settings?.refresh()
   }
   func applicationWillResignActive(_ note: Notification) { viewer?.resignControl() }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
@@ -590,7 +590,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     begin(peer, incoming: nil)
   }
   func begin(_ peer: Peer, incoming: Wire?) {
-    scalePanel.close()
     idle = false
     waiting = true
     started = Date()
@@ -771,7 +770,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     host = nil
     updateSharingPower()
-    scalePanel.close()
     if let viewer, old?.reverseControl == nil, reconnecting, viewer.win.isVisible, !hiddenViewer {
       keepWindow(viewer)
     } else {

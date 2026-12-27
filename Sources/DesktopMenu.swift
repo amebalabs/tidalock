@@ -123,11 +123,11 @@ extension Controller {
     guard let viewer, viewer.supportsPassthrough else { return }
     UserDefaults.standard.omarchyPassthrough.toggle()
     viewer.updateShortcuts()
+    settings?.refresh()
   }
   @objc func setupKarabiner() {
-    guard let viewer, viewer.supportsPassthrough else { return }
-    viewer.resignControl()
-    defer { viewer.updateShortcuts() }
+    viewer?.resignControl()
+    defer { viewer?.updateShortcuts() }
     do {
       try Karabiner.installRule()
       let alert = NSAlert()

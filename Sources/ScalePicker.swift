@@ -11,6 +11,13 @@ final class ScalePicker: NSView {
     }
   }
 
+  var isEnabled = true {
+    didSet {
+      alphaValue = isEnabled ? 1 : 0.4
+      for case let button as ScaleButton in subviews { button.isEnabled = isEnabled }
+    }
+  }
+
   init(selected: VirtualScale, onSelect: @escaping (VirtualScale) -> Void) {
     self.selected = selected
     self.onSelect = onSelect
@@ -28,6 +35,7 @@ final class ScalePicker: NSView {
       button.target = self
       button.action = #selector(choose(_:))
       button.state = scale == selected ? .on : .off
+      button.isEnabled = isEnabled
       addSubview(button)
     }
     // The picker keeps its size when the presets change, so AppKit won't lay

@@ -47,7 +47,7 @@ extension Controller {
 
   var safeToRestart: Bool {
     guard !waiting, !blocked, !choosing, !configuring, reconnectWindow == nil,
-      !window.isKeyWindow, !scalePanel.isKeyWindow, audioPanel == nil, NSEvent.pressedMouseButtons == 0
+      !window.isKeyWindow, settings?.window.isVisible != true, NSEvent.pressedMouseButtons == 0
     else { return false }
     if let host {
       return !host.control.hasHeldInput

@@ -49,13 +49,13 @@ Sharing requires one active output, wlr-screencopy v3 and, for control, virtual 
 
 ### Use Omarchy keyboard shortcuts from the Mac
 
-With v0.3.0 or later on both computers, choose **Control Omarchy** and enable **Keyboard Passthrough to Omarchy** in Tidalock’s Mac menu. The setting persists across reconnects. When the viewer has focus, ⌘W, ⌘Q and ⌃⌘F go to Linux. Grant Accessibility from the same menu to forward supported macOS system shortcuts. macOS can still reserve some shortcuts and media keys.
+With v0.3.0 or later on both computers, choose **Control Omarchy** and enable **Keyboard Passthrough to Omarchy** in Tidalock’s Mac menu or in **Settings… → Keyboard & Gestures**. The setting persists across reconnects. When the viewer has focus, ⌘W, ⌘Q and ⌃⌘F go to Linux. Grant Accessibility from the same menu to forward supported macOS system shortcuts. macOS can still reserve some shortcuts and media keys.
 
 Click another app to get your Mac shortcuts back. In full screen, move the pointer to the top of the screen to reach the menu and turn passthrough off. Losing focus releases held keys on Linux. View-only and Mac-to-Mac sessions keep their own behavior.
 
 If you use Karabiner-Elements 16 or later, do this once to bypass its Complex Modifications while controlling Omarchy.
 
-1. Choose **Set Up Karabiner…** in the Tidalock menu. This adds a rule to Karabiner’s library and leaves your active profile untouched.
+1. Choose **Set Up Karabiner…** in **Settings… → Keyboard & Gestures**. This adds a rule to Karabiner’s library and leaves your active profile untouched.
 2. In **Complex Modifications → Add predefined rule**, enable **Tidalock: keyboard passthrough to Omarchy**. Drag it to the top of your active profile.
 3. Return to the viewer. If your Mac maps Caps Lock to Hyper and Omarchy’s `keyd` maps `capslock = leftmeta`, hold Caps Lock and press 1 to switch to workspace 1. Switch to a Mac app to use Hyper again.
 
@@ -81,7 +81,7 @@ The Main Mac displays a virtual desktop from the Secondary Mac. Paired Macs reco
 
 ### Keep a shared Mac available
 
-On the paired **Secondary Mac**, choose **Keep Awake on External Power** from the Tidalock menu bar icon. This option is off by default. When enabled, Tidalock prevents idle system sleep while the Mac is plugged in and ready to share, even before you connect the cable. The display can still sleep while waiting.
+On the paired **Secondary Mac**, choose **Keep Awake on External Power** from the Tidalock menu bar icon or in **Settings… → General**. This option is off by default. When enabled, Tidalock prevents idle system sleep while the Mac is plugged in and ready to share, even before you connect the cable. The display can still sleep while waiting.
 
 When a paired viewer connects to a virtual desktop or returns to it, Tidalock asks macOS to wake the display. This can also keep a physical screen on and delay automatic locking. The display can sleep again when the viewer reports it is away or disconnects.
 
@@ -93,7 +93,7 @@ Closing the lid can still put a MacBook to sleep. If macOS suspends the Mac comp
 
 ### On the shared Mac (Secondary Mac)
 
-Open **Tidalock → Virtual Display Settings…** and choose one of five Retina sizes, from **Larger Text** to **More Space**. For the sharpest text in full screen, choose the size marked **Native 2×**.
+Open **Tidalock → Settings… → Display** (⌘,) and choose one of five Retina sizes, from **Larger Text** to **More Space**. For the sharpest text in full screen, choose the size marked **Native 2×**.
 
 When both Macs support 4K streaming and the viewer’s current display mode renders at 3840 × 2160, **Larger Text** gives you a 1920 × 1080 workspace at 2×. Other modes and older peers use the 5K stream. Tidalock remembers the size separately for each stream. Reconnect after changing the viewing display to renegotiate the resolution.
 
@@ -107,7 +107,7 @@ Click inside the viewer to send shortcuts like **⌘W** to the shared Mac. Open 
 
 <img src="docs/remote-desktops.png" width="268" alt="Remote Desktops menu set to send swipes while Command is held">
 
-Remote swipes are off by default. Under **Send Swipes to Remote Mac**, choose **With ⌘ Held** and allow Accessibility. Keep the pointer over the viewer and hold ⌘ before swiping.
+Remote swipes are off by default. In **Settings… → Keyboard & Gestures**, set **Send Swipes to Remote Mac** to **With ⌘ Held** and allow Accessibility. Keep the pointer over the viewer and hold ⌘ before swiping.
 
 | Gesture | On the shared Mac |
 | --- | --- |
@@ -121,9 +121,9 @@ Plain swipes stay local. Choose **Without ⌘ Held** to reverse this, or **Never
 <summary>Shortcut, gesture and display tips</summary>
 
 - In full screen, move the pointer to the top edge to reveal the viewer’s menu bar. Use **Window → Close** to close the viewer locally. View-only sessions keep input local.
-- The viewing Mac needs Accessibility for system shortcuts and remote swipes. Toggle **Send System Shortcuts to Remote Mac** from the Tidalock menu bar icon. macOS reserves some shortcuts.
+- The viewing Mac needs Accessibility for system shortcuts and remote swipes. Toggle **Send System Shortcuts to Remote Mac** from the Tidalock menu bar icon or in **Settings… → Keyboard & Gestures**. macOS reserves some shortcuts.
 - Enable the gestures in **Trackpad → More Gestures**. Swipe forwarding uses undocumented macOS events. The menu commands work even with swipes off.
-- Swipes send Control-arrow shortcuts. If the shared Mac uses F12 for Mission Control or Control-Option-←/→ for Spaces, select the matching options on the viewing Mac under **Remote Desktops → Shared Mac Shortcuts**.
+- Swipes send Control-arrow shortcuts. If the shared Mac uses F12 for Mission Control or Control-Option-←/→ for Spaces, select the matching options on the viewing Mac under **Settings… → Keyboard & Gestures**.
 - **Native 2×** matches the stream pixel for pixel at **Larger Text** (1920 × 1080) on 4K and **Default** (2560 × 1440) on 5K. If a size is unavailable, Tidalock tries Default. Manual display changes take precedence for the session. Mirrored layouts stay unchanged.
 - After sleep, wake or unlock the shared Mac. Tidalock waits for the displays to settle and retries interrupted capture.
 
@@ -131,7 +131,7 @@ Plain swipes stay local. Choose **Without ⌘ Held** to reverse this, or **Never
 
 ### Listen to the shared Mac
 
-Audio is off by default. Open **Tidalock → Audio Settings…** on either Mac. You can also click **Audio…** in the viewer’s title bar. In full screen, move the pointer to the top edge to reveal the local controls. Tidalock remembers your settings across reconnects.
+Audio is off by default. Open **Tidalock → Settings… → Audio** on either Mac. You can also click **Audio…** in the viewer’s title bar. In full screen, move the pointer to the top edge to reveal the local controls. Tidalock remembers your settings across reconnects.
 
 Older versions (v0.4.0 and later) have the system audio controls in the **Audio** submenu.
 
@@ -149,14 +149,14 @@ Both Macs need a version of Tidalock with microphone forwarding. The two microph
 
 <img src="docs/audio-settings.gif" width="424" alt="Audio Settings on both Macs showing how to send an Elgato Wave:3 to Tidalock Microphone and play remote audio">
 
-1. On the shared Mac, choose **Tidalock → Audio Settings… → Set Up Tidalock Microphone…**. In Finder, copy the bundled `TidalockMicrophone.driver` (⌘C) and paste it (⌘V) into `/Library/Audio/Plug-Ins/HAL`. Approve the copy as an administrator and restart that Mac once.
-2. On the shared Mac, turn on **Audio Settings… → Use Remote Microphone**.
+1. On the shared Mac, choose **Tidalock → Settings… → Audio → Set Up Tidalock Microphone…**. In Finder, copy the bundled `TidalockMicrophone.driver` (⌘C) and paste it (⌘V) into `/Library/Audio/Plug-Ins/HAL`. Approve the copy as an administrator and restart that Mac once.
+2. On the shared Mac, turn on **Settings… → Audio → Use Remote Microphone**.
 3. On the viewing Mac, click **Audio…** in the local viewer’s title bar and choose **System Default** or a specific microphone under **Input**. Turn on **Send Microphone** and allow microphone access. You can also click **Send Mic** in the title bar to use the saved input. A disconnected explicit selection pauses forwarding until that device returns or you choose another.
 4. Start voice input in the remote app. Tidalock selects **Tidalock Microphone** as the shared Mac’s default input when samples arrive. If the app remembers a separate device, select **Tidalock Microphone** in that app and grant it microphone access.
 
-The viewing Mac shows **Mic On** in the menu bar while forwarding. Open **Audio Settings…** to see the microphone and destination. Closing the remote desktop pauses forwarding until you reopen it. Minimizing the window or switching apps keeps the microphone live during the current session. If an update reopens Tidalock with the desktop hidden, show the desktop to resume forwarding. Click **Stop Mic** in the title bar or **Stop Sending Microphone** in the menu bar to turn forwarding off across reconnects.
+The viewing Mac shows **Mic On** in the menu bar while forwarding. Open **Settings… → Audio** to see the microphone and destination. Closing the remote desktop pauses forwarding until you reopen it. Minimizing the window or switching apps keeps the microphone live during the current session. If an update reopens Tidalock with the desktop hidden, show the desktop to resume forwarding. Click **Stop Mic** in the title bar or **Stop Sending Microphone** in the menu bar to turn forwarding off across reconnects.
 
-Forwarding sends encrypted 48 kHz mono audio continuously during approved Mac display sessions, even when the remote app is idle. Any app with microphone access on the shared Mac can use the virtual input. On the shared Mac, **Audio Settings…** shows whether Tidalock Microphone is the default. Tidalock respects a manual input change across microphone retries. Choose **Use Tidalock Microphone as Default** to switch back. When forwarding stops, Tidalock restores the previous input if it’s available and Tidalock Microphone is still the default. After an unexpected quit it tries again at the next launch.
+Forwarding sends encrypted 48 kHz mono audio continuously during approved Mac display sessions, even when the remote app is idle. Any app with microphone access on the shared Mac can use the virtual input. On the shared Mac, **Settings… → Audio** shows whether Tidalock Microphone is the default. Tidalock respects a manual input change across microphone retries. Choose **Use Tidalock Microphone as Default** to switch back. When forwarding stops, Tidalock restores the previous input if it’s available and Tidalock Microphone is still the default. After an unexpected quit it tries again at the next launch.
 
 The system-wide driver stays installed and supplies silence without a feed. To uninstall, turn off **Use Remote Microphone**, remove only `TidalockMicrophone.driver` from the HAL folder and restart the shared Mac.
 
