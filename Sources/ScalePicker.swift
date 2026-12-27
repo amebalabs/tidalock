@@ -30,6 +30,10 @@ final class ScalePicker: NSView {
       button.state = scale == selected ? .on : .off
       addSubview(button)
     }
+    // The picker keeps its size when the presets change, so AppKit won't lay
+    // out the replacement buttons on its own.
+    needsLayout = true
+    needsDisplay = true
   }
   required init?(coder: NSCoder) { nil }
 
