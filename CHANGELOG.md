@@ -1,3 +1,26 @@
+## v0.7.0
+
+Tidalock now keeps its preferences in one Settings window. Open it with **⌘,** or choose **Settings…** from the menu bar icon. This release also fixes a display picker that could open with all its sizes collapsed in the corner.
+
+### Settings
+
+- Find everything under four tabs: **General**, **Display**, **Audio** and **Keyboard & Gestures**.
+- Settings that don’t apply right now stay visible and explain why, such as display size on the viewing Mac.
+- Open at Login, Automatically Update, swipe forwarding, Shared Mac Shortcuts and Karabiner setup have moved from the menus to Settings.
+- Keep Awake, Send System Shortcuts and Keyboard Passthrough to Omarchy are also still in the menu bar menu.
+- The **Audio…** and **Display Settings…** buttons open the matching tab.
+- Check for updates from **General** or the Tidalock menu. Automatic updates wait to restart Tidalock while Settings is open.
+
+### Display picker
+
+- Fix the workspace sizes stacking on top of each other after switching between 4K and 5K streams.
+
+### Mac menus and Dock
+
+- Show the Dock icon only while a Tidalock window is open. The menu bar icon is always available, including during sharing.
+- Add the standard About, Hide, Hide Others, Show All and Minimize commands.
+
+
 ## v0.6.1
 
 This patch release removes a thin white separator that could remain across the full-screen Mac viewer after the title bar retracts.
