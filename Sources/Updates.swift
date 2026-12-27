@@ -8,7 +8,10 @@ import Sparkle
   private var controller: SPUStandardUpdaterController!
   private let canRestart: () -> Bool
   private let saveState: () -> Void
-  private var pending: (() -> Void)?
+  var changed: (() -> Void)?
+  private var pending: (() -> Void)? {
+    didSet { changed?() }
+  }
   private var quiet: QuietPeriod
   private var timer: Timer?
   private var updater: SPUUpdater { controller.updater }
@@ -39,31 +42,27 @@ import Sparkle
   func addItems(to menu: NSMenu) {
     menu.addItem(withTitle: "Check for Updates…", action: #selector(check), keyEquivalent: "")
       .target = self
-    menu.addItem(withTitle: "Automatically Update", action: #selector(toggle), keyEquivalent: "")
-      .target = self
   }
 
-  private var automatic: Bool {
+  var readyToInstall: Bool { pending != nil }
+  var checkTitle: String { readyToInstall ? "Restart to Update" : "Check for Updates…" }
+  var automatic: Bool {
     updater.automaticallyChecksForUpdates && updater.automaticallyDownloadsUpdates
   }
 
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
-    if item.action == #selector(toggle) {
-      item.state = automatic ? .on : .off
-      return pending == nil
-    }
-    item.title = pending == nil ? "Check for Updates…" : "Restart to Update"
-    return pending != nil || updater.canCheckForUpdates
+    item.title = checkTitle
+    return readyToInstall || updater.canCheckForUpdates
   }
 
-  @objc private func toggle() {
+  func toggle() {
     let enable = !automatic
     if enable { updater.automaticallyChecksForUpdates = true }
     updater.automaticallyDownloadsUpdates = enable
     if !enable { updater.automaticallyChecksForUpdates = false }
   }
 
-  @objc private func check() {
+  @objc func check() {
     if pending != nil { install() } else { controller.checkForUpdates(nil) }
   }
 

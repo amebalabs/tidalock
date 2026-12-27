@@ -125,6 +125,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     updates = Updates(
       canRestart: { [weak self] in self?.safeToRestart ?? false },
       saveState: { [weak self] in self?.prepareForUpdate() })
+    updates?.changed = { [weak self] in self?.settings?.refresh() }
     updates?.addItems(to: main)
     if updates != nil { main.addItem(.separator()) }
     main.command("Settings…", self, #selector(showSettings), key: ",")
