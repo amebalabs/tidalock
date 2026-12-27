@@ -1,21 +1,18 @@
 import AppKit
 
 extension Controller {
-  var canScale: Bool {
-    role == .secondary && !blocked && !choosing && viewer == nil
-      && (idle || host?.session.nativeDisplay == false)
-  }
-
-  @objc func showScalePanel() {
-    guard canScale else { return }
-    scalePanel.show()
-  }
+  var canScale: Bool { settingsState.displayReason == nil }
 }
 
 final class ScalePanel {
-  private let panel = NSPanel(
-    contentRect: NSRect(x: 0, y: 0, width: 526, height: 244),
-    styleMask: [.titled, .closable], backing: .buffered, defer: true)
+  // Update only when these change, so progress messages stay visible.
+  private struct Shown: Equatable {
+    let reason: String?
+    let host: ObjectIdentifier?
+    let extent: DesktopExtent
+  }
+  private var shown: Shown?
+  let view: NSStackView
   private let detail = NSTextField(labelWithString: "")
   private let primary = NSButton(
     checkboxWithTitle: "Use Tidalock as main display", target: nil, action: nil)
@@ -26,9 +23,7 @@ final class ScalePanel {
   private lazy var picker = ScalePicker(selected: .standard) { [weak self] in self?.choose($0) }
 
   init() {
-    panel.title = "Virtual Display Settings"
-    panel.isReleasedWhenClosed = false
-    panel.isRestorable = false
+    view = NSStackView()
     detail.textColor = .secondaryLabelColor
     detail.font = .systemFont(ofSize: 12)
     primary.target = self
@@ -40,48 +35,33 @@ final class ScalePanel {
     option.orientation = .vertical
     option.alignment = .leading
     option.spacing = 3
-    let stack = NSStackView(views: [picker, detail, separator, option])
-    stack.setCustomSpacing(15, after: detail)
-    stack.setCustomSpacing(12, after: separator)
-    stack.orientation = .vertical
-    stack.spacing = 10
-    stack.translatesAutoresizingMaskIntoConstraints = false
-    let content = panel.contentView!
-    content.addSubview(stack)
+    for item in [picker, detail, separator, option] { view.addArrangedSubview(item) }
+    view.setCustomSpacing(15, after: detail)
+    view.setCustomSpacing(12, after: separator)
+    view.orientation = .vertical
+    view.spacing = 10
     NSLayoutConstraint.activate([
       separator.widthAnchor.constraint(equalTo: picker.widthAnchor),
       option.widthAnchor.constraint(equalTo: picker.widthAnchor),
-      stack.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-      stack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
     ])
   }
 
-  func show() {
-    let host = Controller.shared.host
-    update(host.flatMap { VirtualScale.current($0.display) } ?? .preference(for: extent), live: host != nil)
-    NSApp.activate(ignoringOtherApps: true)
-    position(on: host?.display)
-    panel.makeKeyAndOrderFront(nil)
+  func reload() {
+    shown = nil
+    refresh()
   }
 
-  var isKeyWindow: Bool { panel.isKeyWindow }
-  func close() { panel.close() }
-
-  private func position(on display: CGDirectDisplayID?) {
-    guard let display,
-      let screen = NSScreen.screens.first(where: {
-        ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
-          == display
-      })
-    else {
-      panel.center()
-      return
-    }
-    let frame = screen.visibleFrame
-    panel.setFrameOrigin(
-      NSPoint(
-        x: frame.midX - panel.frame.width / 2,
-        y: frame.midY - panel.frame.height / 2))
+  func refresh() {
+    let app = Controller.shared
+    let host = app.host
+    let state = Shown(
+      reason: app.settingsState.displayReason, host: host.map(ObjectIdentifier.init), extent: extent)
+    guard state != shown else { return }
+    shown = state
+    update(host.flatMap { VirtualScale.current($0.display) } ?? .preference(for: extent), live: host != nil)
+    picker.isEnabled = state.reason == nil
+    primary.isEnabled = state.reason == nil
+    if let reason = state.reason { detail.stringValue = reason }
   }
 
   func mirrored(_ scale: VirtualScale) {
@@ -90,9 +70,10 @@ final class ScalePanel {
   }
 
   func applied(_ scale: VirtualScale, display: CGDirectDisplayID, fallback: Bool) {
-    guard panel.isVisible else { return }
+    guard view.window?.isVisible == true else { return }
+    refresh()
     update(scale, live: true)
-    position(on: display)
+    Controller.shared.settings?.displayChanged(display)
     if fallback {
       detail.stringValue = "That size was unavailable. Restored Default (2560 × 1440)."
     }
@@ -100,7 +81,7 @@ final class ScalePanel {
 
   @objc private func toggleMainDisplay() {
     let app = Controller.shared
-    guard app.canScale else { close(); return }
+    guard app.canScale else { reload(); return }
     UserDefaults.standard.set(primary.state == .on, forKey: MainDisplay.key)
     if let host = app.host {
       hint.textColor = .secondaryLabelColor
@@ -128,7 +109,7 @@ final class ScalePanel {
   private func choose(_ scale: VirtualScale) {
     let app = Controller.shared
     guard app.canScale else {
-      close()
+      reload()
       return
     }
     if let host = app.host {

@@ -102,7 +102,6 @@ extension Controller {
   }
 
   func populateRemoteDesktops(_ menu: NSMenu, viewer: Viewer) {
-    let defaults = UserDefaults.standard
     for (title, symbol, action): (String, String, RemoteDesktopAction) in [
       ("Previous Desktop", "chevron.left", .previous),
       ("Next Desktop", "chevron.right", .next),
@@ -115,45 +114,15 @@ extension Controller {
       if action == .missionControl { item.toolTip = "Click + in the Spaces bar to add a desktop." }
     }
 
-    menu.addItem(.separator())
-    menu.addItem(.sectionHeader(title: "Send Swipes to Remote Mac"))
-    let current = SwipeMode.selected(in: defaults)
-    for mode in SwipeMode.allCases {
-      let item = menu.command(mode.rawValue, self, #selector(selectSwipeMode(_:)))
-      item.representedObject = mode
-      item.state = mode == current ? .on : .off
-    }
-    menu.addItem(.separator())
-    if current != .never {
+    if SwipeMode.selected(in: .standard) != .never {
       if !AXIsProcessTrusted() {
+        menu.addItem(.separator())
         menu.command(accessibilityTitle, self, #selector(enableSystemShortcuts))
       } else if !viewer.desktopSwipes.running {
+        menu.addItem(.separator())
         menu.command("Focus Remote Desktop", self, #selector(showApp))
       }
     }
-    let shortcuts = menu.submenu("Shared Mac Shortcuts")
-    for (title, binding): (String, DesktopBinding) in [
-      ("F12 for Mission Control", .f12), ("⌃⌥← and ⌃⌥→ for Desktops", .option),
-    ] {
-      let item = shortcuts.command(title, self, #selector(toggleDesktopBinding(_:)))
-      item.representedObject = binding
-      item.state = defaults.bool(forKey: binding.rawValue) ? .on : .off
-    }
-  }
-
-  @objc func toggleDesktopBinding(_ sender: NSMenuItem) {
-    guard viewer?.controlsMac == true, let binding = sender.representedObject as? DesktopBinding
-    else { return }
-    let defaults = UserDefaults.standard
-    defaults.set(!defaults.bool(forKey: binding.rawValue), forKey: binding.rawValue)
-  }
-
-  @objc func selectSwipeMode(_ sender: NSMenuItem) {
-    guard let viewer, viewer.controlsMac, let mode = sender.representedObject as? SwipeMode
-    else { return }
-    mode.save(in: .standard)
-    if mode != .never && !AXIsProcessTrusted() { enableSystemShortcuts() }
-    viewer.updateShortcuts()
   }
 
   @objc func remoteDesktopAction(_ sender: NSMenuItem) {

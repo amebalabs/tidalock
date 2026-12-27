@@ -25,21 +25,12 @@ extension Controller {
     NSWorkspace.shared.activateFileViewerSelecting([folder.appendingPathComponent("TidalockMicrophone.driver")])
   }
 
-  var canConfigureAudio: Bool {
-    role != nil && pairing != nil && !blocked && !choosing && !desktopMenu.connected
-      && request?.info.adaptive != true && active?.reverseControl == nil && active?.nativeDisplay != true
-  }
+  var canConfigureAudio: Bool { settingsState.audioReason == nil }
 
   var audioHeading: String? {
     guard active != nil, !waiting, let peer = request?.info.name else { return nil }
     if hiddenViewer { return "Connected to \(peer)" }
     return role == .main ? "Viewing \(peer)" : "Sharing with \(peer)"
-  }
-
-  @objc func showAudioPanel() {
-    guard canConfigureAudio, let role else { return }
-    if audioPanel == nil { audioPanel = AudioPanel(self, role: role) }
-    audioPanel?.show()
   }
 
   @objc func toggleViewerMic() {
@@ -83,24 +74,22 @@ extension Controller {
   }
 
   func updateAudioControls() {
-    if let audioPanel {
-      if canConfigureAudio { audioPanel.refresh() } else { audioPanel.panel.close() }
-    }
+    settings?.tick()
     viewer?.updateAudioButtons(self)
     updateStatusButton()
   }
 }
 
-// Keep the window local even when the viewer forwards all keystrokes to the other Mac.
-final class AudioPanel: NSObject, NSWindowDelegate, NSMenuDelegate {
+final class AudioPanel: NSObject, NSMenuDelegate {
   private unowned let app: Controller
-  let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: true)
-  private let role: Role
+  let view = NSStackView()
+  let role: Role
   private let heading = NSTextField(labelWithString: "")
   private let sound = NSTextField(wrappingLabelWithString: "")
   private let mic = NSTextField(wrappingLabelWithString: "")
   private let input = NSPopUpButton(frame: .zero, pullsDown: false)
   private let restore = NSButton(title: "Use Tidalock Microphone as Default", target: nil, action: nil)
+  private let install = NSButton(title: "Set Up Tidalock Microphone…", target: nil, action: nil)
   private var options = [String: NSButton]()
   private var devices: AVCaptureDevice.DiscoverySession?
   private var choosingInput = false
@@ -110,19 +99,12 @@ final class AudioPanel: NSObject, NSWindowDelegate, NSMenuDelegate {
     self.app = app
     self.role = role
     super.init()
-    panel.title = "Audio Settings"
-    panel.isReleasedWhenClosed = false
-    panel.isRestorable = false
-    panel.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
-    panel.delegate = self
-    let stack = NSStackView()
-    stack.orientation = .vertical
-    stack.alignment = .leading
-    stack.spacing = 9
-    stack.translatesAutoresizingMaskIntoConstraints = false
-    func add(_ view: NSView) {
-      stack.addArrangedSubview(view)
-      view.widthAnchor.constraint(equalToConstant: 380).isActive = true
+    view.orientation = .vertical
+    view.alignment = .leading
+    view.spacing = 9
+    func add(_ item: NSView) {
+      view.addArrangedSubview(item)
+      item.widthAnchor.constraint(equalToConstant: SettingsPane.contentWidth).isActive = true
     }
     func option(_ title: String, _ key: String) {
       let button = NSButton(checkboxWithTitle: title, target: self, action: #selector(toggle(_:)))
@@ -132,7 +114,7 @@ final class AudioPanel: NSObject, NSWindowDelegate, NSMenuDelegate {
     heading.font = .systemFont(ofSize: 14, weight: .semibold)
     heading.lineBreakMode = .byTruncatingTail
     add(heading)
-    stack.setCustomSpacing(16, after: heading)
+    view.setCustomSpacing(16, after: heading)
     if role == .main {
       option("Send Microphone", Microphone.send)
       devices = Microphone.discovery()
@@ -152,15 +134,16 @@ final class AudioPanel: NSObject, NSWindowDelegate, NSMenuDelegate {
       option("Use Remote Microphone", Microphone.receive)
       restore.target = app
       restore.action = #selector(Controller.useMicrophoneAsDefault)
-      stack.addArrangedSubview(restore)
+      view.addArrangedSubview(restore)
     } else {
-      stack.addArrangedSubview(NSButton(title: "Set Up Tidalock Microphone…", target: app,
-                                        action: #selector(Controller.showMicrophoneDriver)))
+      install.target = app
+      install.action = #selector(Controller.showMicrophoneDriver)
+      view.addArrangedSubview(install)
     }
     for field in [mic, sound] {
       field.font = .systemFont(ofSize: 12)
       field.textColor = .secondaryLabelColor
-      field.preferredMaxLayoutWidth = 380
+      field.preferredMaxLayoutWidth = SettingsPane.contentWidth
     }
     add(mic)
     let divider = NSBox()
@@ -173,29 +156,6 @@ final class AudioPanel: NSObject, NSWindowDelegate, NSMenuDelegate {
       option("Mute This Mac While Streaming", AudioLink.mute)
     }
     add(sound)
-    let content = panel.contentView!
-    content.addSubview(stack)
-    NSLayoutConstraint.activate([
-      stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
-      stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
-      stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 22),
-      stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -22),
-    ])
-  }
-
-  func windowWillClose(_ note: Notification) { app.audioPanel = nil }
-
-  func show() {
-    refresh()
-    NSApp.activate(ignoringOtherApps: true)
-    if !panel.isVisible {
-      panel.setContentSize(panel.contentView!.fittingSize)
-      if let screen = app.viewer?.win.screen ?? NSScreen.main {
-        let frame = screen.visibleFrame
-        panel.setFrameOrigin(NSPoint(x: frame.midX - panel.frame.width / 2, y: frame.midY - panel.frame.height / 2))
-      }
-    }
-    panel.makeKeyAndOrderFront(nil)
   }
 
   @objc private func toggle(_ sender: NSButton) {
@@ -246,6 +206,14 @@ final class AudioPanel: NSObject, NSWindowDelegate, NSMenuDelegate {
       if (button.state == .on) != enabled { button.state = enabled ? .on : .off }
     }
     refreshInputs()
+    let reason = app.settingsState.audioReason
+    for control in Array(options.values) + [input, install, restore] { control.isEnabled = reason == nil }
+    if let reason {
+      if mic.stringValue != reason { mic.stringValue = reason }
+      if !sound.stringValue.isEmpty { sound.stringValue = "" }
+      restore.isHidden = true
+      return
+    }
     let soundText: String
     if case .message(let text) = app.audio.status {
       soundText = text

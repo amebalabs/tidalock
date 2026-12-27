@@ -169,6 +169,7 @@ func pixels() throws {
     testSharingPower()
     testVirtualScale()
     testScalePicker()
+    try testSettings()
     testMainDisplay()
     try inputs()
     print("PASS pointer, key, drag, scroll axes, phases, momentum, invalid ranges")

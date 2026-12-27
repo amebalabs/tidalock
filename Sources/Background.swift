@@ -21,8 +21,6 @@ extension NSMenu {
 extension Controller: NSMenuDelegate, NSMenuItemValidation {
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     switch item.action {
-    case #selector(showAudioPanel): return canConfigureAudio
-    case #selector(showScalePanel): return canScale
     case #selector(choose): return idle && !blocked
     case #selector(forget): return pairing != nil
     case #selector(remoteDesktopAction(_:)): return viewer?.canSendDesktopAction == true
@@ -80,7 +78,6 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
       add(recovery.paused ? "Resume" : "Pause", #selector(togglePause))
       menu.addItem(.separator())
     }
-    if canConfigureAudio { add("Audio Settings…", #selector(showAudioPanel)) }
     if let viewer, viewer.controlsMac {
       populateRemoteDesktops(menu.submenu(remoteDesktopsMenu.title), viewer: viewer)
       if AXIsProcessTrusted() {
@@ -93,26 +90,17 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
     if let viewer, viewer.supportsPassthrough {
       let enabled = UserDefaults.standard.omarchyPassthrough
       add("Keyboard Passthrough to Omarchy", #selector(togglePassthrough)).state = enabled ? .on : .off
-      if enabled && Karabiner.available && !Karabiner.configured {
-        add("Set Up Karabiner…", #selector(setupKarabiner))
-      }
       if enabled && !AXIsProcessTrusted() {
         add(accessibilityTitle, #selector(enableSystemShortcuts))
       }
     }
-    if canScale { add("Virtual Display Settings…", #selector(showScalePanel)) }
     if role == .secondary, pairing != nil, viewer == nil {
       let item = add("Keep Awake on External Power", #selector(toggleKeepAwake))
       item.state = UserDefaults.standard.bool(forKey: SharingPower.key) ? .on : .off
       item.toolTip = "Prevent idle sleep while ready to share. Wake the display for a paired virtual desktop."
     }
     if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) }
-    let status = SMAppService.mainApp.status
-    if status == .requiresApproval {
-      add("Approve Login Item…", #selector(loginSettings))
-    } else {
-      add("Open at Login", #selector(toggleLogin)).state = status == .enabled ? .on : .off
-    }
+    add("Settings…", #selector(showSettings))
     menu.addItem(.separator())
     add("Quit Tidalock", #selector(quit))
   }
@@ -120,6 +108,7 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
     guard let viewer, viewer.controlsMac else { return }
     UserDefaults.standard.forwardSystemShortcuts.toggle()
     viewer.updateShortcuts()
+    settings?.refresh()
   }
   var accessibilityTitle: String {
     permissionAttempt == .input ? "Open Accessibility Settings…" : "Allow Accessibility on This Mac…"
@@ -169,6 +158,7 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
     let defaults = UserDefaults.standard
     defaults.set(!defaults.bool(forKey: SharingPower.key), forKey: SharingPower.key)
     updateSharingPower()
+    settings?.refresh()
   }
   @objc func togglePause() {
     setPaused(!recovery.paused)
@@ -255,7 +245,6 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
       UserDefaults.standard.removeObject(forKey: binding.rawValue)
     }
     desktopMenu.reset()
-    audioPanel?.panel.close()
     pairing = nil
     discovery.reset()
     discovery.identity = Curve25519.KeyAgreement.PrivateKey()
