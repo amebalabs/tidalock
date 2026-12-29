@@ -1,3 +1,21 @@
+## v0.9.1
+
+See what Tidalock is doing from its menu bar icon.
+
+### Menu bar
+
+- Each state has its own icon: controlling, viewing, keyboard released, sharing this Mac’s screen, sending the microphone, connecting, paused and needs attention.
+- The “Omarchy”, “Sharing” and “Mic On” labels are gone. Point at the icon for details.
+
+### Sound
+
+- If this Mac can’t play remote sound, **Settings… → Audio** now tells you to check its sound output instead of only saying audio was interrupted.
+
+### Upgrade
+
+Update the Mac. Omarchy works the same in v0.9.0 and v0.9.1, so you don’t need to update it.
+
+
 ## v0.9.0
 
 Hear Omarchy on your Mac and use your Mac’s microphone there, over the same cable.
