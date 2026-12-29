@@ -154,9 +154,14 @@ pub fn share(session: Session) -> Result<()> {
     let pending = resize.clone();
     let mut capture = Capture::new()?;
     let mut input = control.then(Control::new).transpose()?;
+    // Cosmetic and Hyprland-only. Control still works with a second cursor.
     let _cursor = control
         .then(crate::display::HiddenCursor::new)
-        .transpose()?;
+        .transpose()
+        .unwrap_or_else(|e| {
+            eprintln!("Could not hide the Omarchy cursor: {e}");
+            None
+        });
     let (send, acks) = mpsc::sync_channel(2);
     thread::spawn(move || {
         let mut receive = || -> Result<()> {
