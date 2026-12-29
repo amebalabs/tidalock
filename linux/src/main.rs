@@ -199,7 +199,17 @@ fn view(session: wire::Session, windowed: bool) -> Result<()> {
         }
     }
 }
-fn main() -> Result<()> {
+fn main() -> std::process::ExitCode {
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("Error: {e:?}");
+            // tidalockctl and the units treat 3 as "pairing must be reset".
+            std::process::ExitCode::from(if e.is::<wire::Rejected>() { 3 } else { 1 })
+        }
+    }
+}
+fn run() -> Result<()> {
     let mut device = "thunderbolt0".to_string();
     let mut windowed = false;
     let mut menu = false;

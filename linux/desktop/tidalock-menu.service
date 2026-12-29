@@ -11,6 +11,7 @@ ExecStart=%h/.local/lib/tidalock/tidalockctl menu
 ExecStopPost=%h/.local/lib/tidalock/tidalockctl offline
 Restart=always
 RestartSec=5s
+RestartPreventExitStatus=3
 TimeoutStopSec=3s
 
 [Install]

@@ -6,6 +6,8 @@
  "waiting":"Waiting for Thunderbolt…",
  "connecting":"Connecting…",
  "retry":"Reconnecting…",
+ "unpaired":"The Mac no longer accepts this PC",
+ "forget":"Forget Mac and pair again",
  "native":"Built-in display",
  "virtual":"Virtual 5K display",
  "reverse":"Share with control",
