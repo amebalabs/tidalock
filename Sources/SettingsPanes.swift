@@ -133,8 +133,9 @@ final class AudioPane: SettingsPane {
     refresh()
   }
   override func refresh() {
-    if panel?.role != app.role { clear() }
-    if panel == nil, let role = app.role {
+    let role = app.settingsState.audioRole
+    if panel?.role != role { clear() }
+    if panel == nil, let role {
       let created = AudioPanel(app, role: role)
       panel = created
       content.addArrangedSubview(created.view)

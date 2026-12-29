@@ -363,6 +363,8 @@ final class Viewer: NSObject, NSWindowDelegate {
     audioAccessory = accessory
     win.addTitlebarAccessoryViewController(accessory)
     microphoneButton = mic
+    // View-only sharing never accepts a microphone.
+    mic.isHidden = !surface.canControl && surface.session?.reverseControl != nil
     updateAudioButtons(app)
   }
 
@@ -378,7 +380,7 @@ final class Viewer: NSObject, NSWindowDelegate {
     button.title = title
     button.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
     button.imagePosition = .imageLeading
-    button.toolTip = enabled ? "Stop sending this microphone" : "Send this Mac’s microphone to the remote Mac"
+    button.toolTip = enabled ? "Stop sending this microphone" : "Send this Mac’s microphone to the remote computer"
   }
 
   // Use the foreground application's symbolic hotkey mode. There is no

@@ -142,6 +142,7 @@ pub fn share(session: Session) -> Result<()> {
         control,
         display,
         max_hz,
+        peer,
         ..
     } = session;
     let capped = move |mut mode: Mode| {
@@ -190,6 +191,7 @@ pub fn share(session: Session) -> Result<()> {
         "Sharing the active Omarchy display with the paired Mac ({}). Ctrl+C stops sharing.",
         if control { "control" } else { "view only" }
     );
+    crate::audio::start(peer, control);
     let mut encoder = Encoder::default();
     let mut requested = display;
     let mut size = None;

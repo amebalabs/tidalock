@@ -28,12 +28,13 @@ func testSettings() throws {
   state.hostsBuiltIn = false
   precondition(state.displayReason == nil)
   state.hostsBuiltIn = true
+  precondition(state.audioRole == .secondary)
   state.linkedToOmarchy = true
-  precondition(state.displayReason != nil && state.audioReason != nil)
+  precondition(state.displayReason != nil && state.audioReason == nil && state.audioRole == .main)
   state = SettingsState(role: .secondary, paired: true, viewing: true)
   precondition(state.displayReason != nil)
   state = SettingsState(role: .main, paired: true)
-  precondition(state.displayReason != nil && state.audioReason == nil)
+  precondition(state.displayReason != nil && state.audioReason == nil && state.audioRole == .main)
   for blocked in [true, false] {
     state = SettingsState(role: .secondary, paired: true, blocked: blocked, choosing: !blocked)
     precondition(state.displayReason != nil && state.audioReason != nil)

@@ -61,6 +61,9 @@ pub struct Channel {
     seq: u64,
 }
 impl Channel {
+    pub fn timeout(&self, limit: Duration) -> Result<()> {
+        Ok(self.socket.set_read_timeout(Some(limit))?)
+    }
     pub fn send(&mut self, plain: &[u8]) -> Result<()> {
         let mut nonce = [0; 12];
         rand_bytes(&mut nonce)?;
@@ -210,6 +213,28 @@ pub struct Session {
     pub max_hz: u8,
     pub extent: (u32, u32),
     pub display: Option<crate::display::Mode>,
+    pub peer: Peer,
+}
+
+// Everything needed to open more channels to the Mac behind this session.
+#[derive(Clone)]
+pub struct Peer {
+    device: String,
+    ip: std::net::IpAddr,
+    identity: PKey<openssl::pkey::Private>,
+    key: Vec<u8>,
+    challenges: [u8; 64],
+}
+impl Peer {
+    pub fn audio(&self, name: &[u8; 4], port: u16) -> Result<(Channel, Channel)> {
+        let context = [name.as_slice(), &self.challenges].concat();
+        let addr = (self.ip, port).into();
+        let (mut rx, mut tx, _) =
+            channels(&self.device, addr, &self.identity, &self.key, &context)?;
+        tx.send(b"ready")?;
+        ensure!(rx.recv(5)? == b"ready", "Mac audio handshake rejected");
+        Ok((rx, tx))
+    }
 }
 pub fn connect(
     device: &str,
@@ -240,7 +265,8 @@ pub fn connect(
     // Pairing needs the Mac's beacon, so a fixed address applies only once paired.
     let direct = direct.filter(|_| pin.is_some());
     let mut found = discover(device, &public, pin, rate.is_some(), direct)?;
-    let (mut rx, mut tx) = match channels(device, found.0, &identity, &found.1, b"DSS4") {
+    let (mut rx, mut tx, challenges) = match channels(device, found.0, &identity, &found.1, b"DSS4")
+    {
         Err(e) if direct.is_some() && unreachable(&e) => {
             eprintln!(
                 "Mac not reachable at {}: {e}. Searching on {device}…",
@@ -311,7 +337,7 @@ pub fn connect(
             .create_new(true)
             .mode(0o600)
             .open(path)?;
-        file.write_all(&[identity.raw_private_key()?, peer].concat())?;
+        file.write_all(&[identity.raw_private_key()?, peer.clone()].concat())?;
         file.sync_all()?;
     }
     // Cache only after authenticated approval. The public key remains authoritative.
@@ -343,6 +369,13 @@ pub fn connect(
         max_hz: negotiated.unwrap_or(60),
         extent,
         display,
+        peer: Peer {
+            device: device.to_string(),
+            ip: addr.ip(),
+            identity,
+            key: peer,
+            challenges,
+        },
     })
 }
 
@@ -366,13 +399,29 @@ impl Channel {
     }
 }
 
+fn channel(stream: &TcpStream, secret: &[u8], salt: &[u8], role: &[u8]) -> Result<Channel> {
+    let mut k = PkeyCtx::new_id(Id::HKDF)?;
+    k.derive_init()?;
+    k.set_hkdf_md(Md::sha256())?;
+    k.set_hkdf_salt(salt)?;
+    k.set_hkdf_key(secret)?;
+    k.add_hkdf_info(role)?;
+    let mut key = [0; 32];
+    k.derive(Some(&mut key))?;
+    Ok(Channel {
+        socket: stream.try_clone()?,
+        key,
+        seq: 0,
+    })
+}
+
 fn channels(
     device: &str,
     addr: SocketAddr,
     identity: &PKey<openssl::pkey::Private>,
     peer: &[u8],
-    context: &[u8; 4],
-) -> Result<(Channel, Channel)> {
+    context: &[u8],
+) -> Result<(Channel, Channel, [u8; 64])> {
     let s = socket(device, Type::STREAM)?;
     s.connect_timeout(&addr.into(), Duration::from_secs(8))?;
     s.set_tcp_keepalive(
@@ -394,32 +443,13 @@ fn channels(
     let mut d = Deriver::new(identity)?;
     d.set_peer(&other)?;
     let secret = d.derive_to_vec()?;
-    let salt = [
-        context.as_slice(),
-        peer,
-        &identity.raw_public_key()?,
-        &theirs,
-        &mine,
-    ]
-    .concat();
-    let channel = |role: &[u8]| -> Result<Channel> {
-        let mut k = PkeyCtx::new_id(Id::HKDF)?;
-        k.derive_init()?;
-        k.set_hkdf_md(Md::sha256())?;
-        k.set_hkdf_salt(&salt)?;
-        k.set_hkdf_key(&secret)?;
-        k.add_hkdf_info(role)?;
-        let mut key = [0; 32];
-        k.derive(Some(&mut key))?;
-        Ok(Channel {
-            socket: stream.try_clone()?,
-            key,
-            seq: 0,
-        })
-    };
-    let tx = channel(b"input")?;
-    let rx = channel(b"display")?;
-    Ok((rx, tx))
+    let salt = [context, peer, &identity.raw_public_key()?, &theirs, &mine].concat();
+    let tx = channel(&stream, &secret, &salt, b"input")?;
+    let rx = channel(&stream, &secret, &salt, b"display")?;
+    let mut challenges = [0; 64];
+    challenges[..32].copy_from_slice(&theirs);
+    challenges[32..].copy_from_slice(&mine);
+    Ok((rx, tx, challenges))
 }
 
 // Menu commands are authenticated separately from screen and input data.
@@ -435,7 +465,7 @@ pub fn menu(device: &str, dir: &Path, ip: Option<std::net::Ipv4Addr>) -> Result<
         .and_then(|a| a.trim().parse().ok());
     let mut candidates = ip.into_iter().chain(cached.filter(|c| Some(*c) != ip));
     let mut ip = candidates.next().context("Connect to the Mac first")?;
-    let (mut rx, mut tx) = loop {
+    let (mut rx, mut tx, _) = loop {
         match channels(device, (ip, 49380).into(), &identity, &pair[32..], b"DSM1") {
             Err(e) if unreachable(&e) => match candidates.next() {
                 Some(next) => {
@@ -478,5 +508,63 @@ pub fn menu(device: &str, dir: &Path, ip: Option<std::net::Ipv4Addr>) -> Result<
             Some(1) => 1,
             _ => 2,
         }])?;
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    type Pair = (Channel, Channel);
+
+    // Accept one audio channel the way the Mac does.
+    pub fn accept(
+        listener: &TcpListener,
+        mac: &PKey<openssl::pkey::Private>,
+        linux: &[u8],
+        name: &[u8],
+        video: [u8; 64],
+    ) -> Result<Pair> {
+        let (mut stream, _) = listener.accept()?;
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        let mine = [3; 32];
+        stream.write_all(&mine)?;
+        let mut theirs = [0; 32];
+        stream.read_exact(&mut theirs)?;
+        let other = PKey::public_key_from_raw_bytes(linux, Id::X25519)?;
+        let mut d = Deriver::new(mac)?;
+        d.set_peer(&other)?;
+        let secret = d.derive_to_vec()?;
+        let salt = [name, &video, &mac.raw_public_key()?, linux, &mine, &theirs].concat();
+        let mut tx = channel(&stream, &secret, &salt, b"display")?;
+        let mut rx = channel(&stream, &secret, &salt, b"input")?;
+        tx.send(b"ready")?;
+        ensure!(rx.recv(5)? == b"ready", "Linux handshake rejected");
+        Ok((rx, tx))
+    }
+
+    pub fn pair(
+        linux_name: &[u8; 4],
+        mac_name: &'static [u8; 4],
+        linux_video: [u8; 64],
+        mac_video: [u8; 64],
+    ) -> Result<(Pair, Pair)> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        let mac = PKey::generate_x25519()?;
+        let identity = PKey::generate_x25519()?;
+        let linux = identity.raw_public_key()?;
+        let peer = Peer {
+            device: "lo".into(),
+            ip: addr.ip(),
+            key: mac.raw_public_key()?,
+            identity,
+            challenges: linux_video,
+        };
+        let host = std::thread::spawn(move || accept(&listener, &mac, &linux, mac_name, mac_video));
+        let linux = peer.audio(linux_name, addr.port());
+        let host = host.join().unwrap();
+        Ok((linux?, host?))
     }
 }
