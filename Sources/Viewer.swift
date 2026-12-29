@@ -14,6 +14,16 @@ final class Surface: NSView {
   var canControl = false
   let karabiner = Karabiner()
   var passthrough = false
+  // The user asked for Mac shortcuts back. Lasts until they return to the
+  // viewer, and never changes the saved passthrough preference.
+  var keyboardReleased = false {
+    didSet { if keyboardReleased != oldValue { updateReleaseNotice() } }
+  }
+  // Escape is still down after the chord. Its repeats and key-up stay local.
+  private var releaseKeyHeld = false
+  private var releaseNotice: CATextLayer?
+  private static let releaseText = "Keyboard released to this Mac · Click or press ⌃⌥Esc to resume"
+  private static let releaseFont = NSFont.systemFont(ofSize: 13, weight: .medium)
   private var keyboardRoute: Input.KeyboardRoute {
     if session.reverseControl == nil { return .mac }
     return passthrough ? .passthrough(karabiner: karabiner.active) : .omarchy
@@ -58,12 +68,43 @@ final class Surface: NSView {
     let w = CGFloat(extent.w) * scale
     let h = CGFloat(extent.h) * scale
     imageRect = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
+    layoutReleaseNotice()
     if size != lastSize {
       Logger().notice(
         "Viewer backing \(Int(size.width), privacy:.public) × \(Int(size.height), privacy:.public)")
       lastSize = size
     }
     updateViewport()
+  }
+
+  // The window title is hidden in full screen, so show the state over the video.
+  private func updateReleaseNotice() {
+    releaseNotice?.removeFromSuperlayer()
+    releaseNotice = nil
+    guard keyboardReleased, let presenter else { return }
+    let notice = CATextLayer()
+    notice.string = Self.releaseText
+    notice.font = Self.releaseFont
+    notice.fontSize = Self.releaseFont.pointSize
+    notice.alignmentMode = .center
+    notice.foregroundColor = NSColor.white.cgColor
+    notice.backgroundColor = NSColor.black.withAlphaComponent(0.75).cgColor
+    notice.cornerRadius = 6
+    presenter.layer.addSublayer(notice)
+    releaseNotice = notice
+    layoutReleaseNotice()
+  }
+
+  private func layoutReleaseNotice() {
+    guard let releaseNotice else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    releaseNotice.contentsScale = window?.backingScaleFactor ?? 2
+    let size = (Self.releaseText as NSString).size(withAttributes: [.font: Self.releaseFont])
+    let width = min(bounds.width, ceil(size.width) + 24)
+    releaseNotice.frame = CGRect(
+      x: (bounds.width - width) / 2, y: 24, width: width, height: ceil(size.height) + 4)
+    CATransaction.commit()
   }
 
   // AppKit can bring a window back without changing its size. Re-publish
@@ -139,7 +180,7 @@ final class Surface: NSView {
   }
   var hasKeyboardFocus: Bool {
     let app = Controller.shared
-    guard canControl, !app.waiting, !app.sleeping, !app.sessionInactive,
+    guard canControl, !keyboardReleased, !app.waiting, !app.sleeping, !app.sessionInactive,
       let window, NSApp.isActive, window.isKeyWindow, window.isVisible,
       window.firstResponder === self, window.attachedSheet == nil, NSApp.modalWindow == nil
     else { return false }
@@ -151,6 +192,25 @@ final class Surface: NSView {
     var m = Input(kind: .move)
     switch e.type {
     case .keyDown, .keyUp, .flagsChanged:
+      if passthrough || keyboardReleased, window.isKeyWindow,
+        e.window == window || e.windowNumber <= 0
+      {
+        if releaseKeyHeld && e.type != .flagsChanged && e.keyCode == 53 {
+          if e.type == .keyUp || !e.isARepeat { releaseKeyHeld = false }
+          if e.type == .keyUp || e.isARepeat { return nil }
+        }
+        if Input.togglesRelease(e) {
+          if !e.isARepeat {
+            releaseKeyHeld = true
+            (window.delegate as? Viewer)?.toggleKeyboardRelease()
+          }
+          return nil
+        }
+        // Keep Mac menu shortcuts, but don't beep for keys nothing handles.
+        if keyboardReleased {
+          return e.type == .keyDown && !e.modifierFlags.contains(.command) ? nil : e
+        }
+      }
       guard e.window == window || e.windowNumber <= 0,
         var key = Input.keyboard(e, focused: hasKeyboardFocus, route: keyboardRoute)
       else { return e }
@@ -165,6 +225,11 @@ final class Surface: NSView {
       .rightMouseUp, .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged,
       .scrollWheel:
       guard e.window == window else { return e }
+      // Include the title bar and the bars around the image.
+      if keyboardReleased && [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(e.type) {
+        keyboardReleased = false
+        (window.delegate as? Viewer)?.updateShortcuts()
+      }
       let p = convert(e.locationInWindow, from: nil)
       guard imageRect.width > 0, imageRect.height > 0 else { return e }
       let scrolling = e.type == .scrollWheel
@@ -174,7 +239,8 @@ final class Surface: NSView {
       m.y = min(1, max(0, 1 - (p.y - imageRect.minY) / imageRect.height))
       m.button = UInt32(clamping: button)
       if scrolling {
-        m.readScroll(e)
+        m.readScroll(e, reversed: session.reverseControl != nil && ScrollReversal.applies(
+          gesture: !e.phase.isEmpty || !e.momentumPhase.isEmpty, in: .standard))
       } else {
         m.dx = e.deltaX
         m.dy = e.deltaY
@@ -330,7 +396,16 @@ final class Viewer: NSObject, NSWindowDelegate {
     updateShortcuts()
   }
 
+  func toggleKeyboardRelease() {
+    guard surface.keyboardReleased || surface.passthrough else { return }
+    surface.keyboardReleased.toggle()
+    updateShortcuts()
+  }
+
   func updateShortcuts(suspend: Bool = false) {
+    if !supportsPassthrough || !UserDefaults.standard.omarchyPassthrough {
+      surface.keyboardReleased = false
+    }
     let focused = !suspend && !stopped && surface.hasKeyboardFocus
     let passthrough = focused && supportsPassthrough && UserDefaults.standard.omarchyPassthrough
     if surface.passthrough != passthrough {
@@ -368,6 +443,7 @@ final class Viewer: NSObject, NSWindowDelegate {
 
   func windowDidBecomeKey(_ note: Notification) {
     if win.attachedSheet == nil { win.makeFirstResponder(surface) }
+    surface.keyboardReleased = false
     updateShortcuts()
   }
   func windowDidResignKey(_ note: Notification) { resignControl() }

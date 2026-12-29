@@ -121,6 +121,19 @@ func testPassthrough() throws {
     precondition(caps.key == 57 && caps.kind == (type == .keyDown ? .keyDown : .keyUp))
     precondition(caps.flags == NSEvent.ModifierFlags.shift.rawValue)
   }
+  func releases(
+    _ flags: NSEvent.ModifierFlags, type: NSEvent.EventType = .keyDown, key: UInt16 = 53
+  ) -> Bool {
+    Input.togglesRelease(NSEvent.keyEvent(
+      with: type, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+      context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false,
+      keyCode: key)!)
+  }
+  precondition(releases([.control, .option]) && releases([.control, .option, .capsLock]))
+  for flags: NSEvent.ModifierFlags in [
+    [], .control, .option, .command, [.control, .option, .shift], [.control, .option, .command],
+  ] { precondition(!releases(flags)) }
+  precondition(!releases([.control, .option], type: .keyUp) && !releases([.control, .option], key: 49))
   var held = Input.HeldKeys()
   var down = Input(kind: .keyDown, key: 90)
   held.track(&down, physical: 90)

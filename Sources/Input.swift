@@ -11,6 +11,19 @@ extension UserDefaults {
   }
 }
 
+// macOS applies one Natural Scrolling setting to every device before the viewer
+// sees an event, while Hyprland has one for mice and one for touchpads.
+enum ScrollReversal: String, CaseIterable {
+  case wheel = "omarchyReverseWheel"
+  case trackpad = "omarchyReverseTrackpad"
+
+  // Trackpads and Magic Mouse scroll in gesture phases. Precise deltas alone
+  // don't identify them because smooth-scrolling mice report those too.
+  static func applies(gesture: Bool, in defaults: UserDefaults) -> Bool {
+    defaults.bool(forKey: (gesture ? Self.trackpad : .wheel).rawValue)
+  }
+}
+
 // Never deserialize an opaque event from another process. Rebuild the small set
 // of supported event types with the receiving Mac's own routing information.
 struct Input: Codable {
@@ -43,6 +56,14 @@ struct Input: Codable {
     }
   }
 
+  // Control-Option-Escape hands the keyboard back to this Mac during
+  // passthrough. Require exactly those modifiers so Linux keeps the rest.
+  static func togglesRelease(_ event: NSEvent) -> Bool {
+    event.type == .keyDown && event.keyCode == 53
+      && event.modifierFlags.intersection([.command, .control, .option, .shift])
+        == [.control, .option]
+  }
+
   // Forward physical key codes and modifiers, never translated text. A
   // command equivalent can arrive without an event window in AppKit.
   static func keyboard(_ event: NSEvent, focused: Bool, route: KeyboardRoute) -> Input? {
@@ -70,9 +91,9 @@ struct Input: Codable {
     return input.valid ? input : nil
   }
 
-  mutating func readScroll(_ event: NSEvent) {
+  mutating func readScroll(_ event: NSEvent, reversed: Bool = false) {
     kind = .scroll
-    let scale = event.hasPreciseScrollingDeltas ? 1.0 : 12.0
+    let scale = (event.hasPreciseScrollingDeltas ? 1.0 : 12.0) * (reversed ? -1 : 1)
     dx = event.scrollingDeltaX * scale
     dy = event.scrollingDeltaY * scale
     // Core Graphics and AppKit use different raw phase values. Round-trip

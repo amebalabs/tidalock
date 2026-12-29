@@ -81,7 +81,20 @@ func inputs() throws {
     precondition(result.hasPreciseScrollingDeltas && result.scrollingDeltaX == CGFloat(x))
     precondition(result.scrollingDeltaY == CGFloat(y))
     precondition(source.phase == result.phase && source.momentumPhase == result.momentumPhase)
+    var reversed = Input(kind: .move)
+    reversed.readScroll(source, reversed: true)
+    precondition(reversed.dx == -input.dx && reversed.dy == -input.dy)
+    precondition(reversed.phase == phase && reversed.momentum == momentum)
   }
+  let suite = "tidalock.scroll.tests.\(UUID().uuidString)"
+  let defaults = UserDefaults(suiteName: suite)!
+  defer { defaults.removePersistentDomain(forName: suite) }
+  func applies(_ gesture: Bool) -> Bool { ScrollReversal.applies(gesture: gesture, in: defaults) }
+  precondition(!applies(true) && !applies(false))
+  defaults.set(true, forKey: ScrollReversal.wheel.rawValue)
+  precondition(!applies(true) && applies(false))
+  defaults.set(true, forKey: ScrollReversal.trackpad.rawValue)
+  precondition(applies(true) && applies(false))
 }
 func pixels() throws {
   let frame = UnsafeMutableRawPointer.allocate(byteCount: frameBytes, alignment: 64)

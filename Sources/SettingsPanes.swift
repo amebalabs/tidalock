@@ -165,6 +165,11 @@ final class KeyboardPane: SettingsPane {
     checkboxWithTitle: "Keyboard Passthrough to Omarchy", target: nil, action: nil)
   private let karabiner = NSButton(title: "Set Up Karabiner…", target: nil, action: nil)
   private lazy var omarchyNote = note()
+  private let scrolling: [(ScrollReversal, NSButton)] = [
+    (.wheel, NSButton(checkboxWithTitle: "Reverse mouse wheel in Omarchy", target: nil, action: nil)),
+    (.trackpad, NSButton(
+      checkboxWithTitle: "Reverse trackpad and Magic Mouse in Omarchy", target: nil, action: nil)),
+  ]
   private let access = NSButton(title: "Allow Accessibility on This Mac…", target: nil, action: nil)
 
   init(_ app: Controller) {
@@ -198,7 +203,12 @@ final class KeyboardPane: SettingsPane {
     divider.boxType = .separator
     content.addArrangedSubview(divider)
     divider.widthAnchor.constraint(equalToConstant: Self.contentWidth).isActive = true
-    for item in [passthrough, karabiner, omarchyNote, access] { content.addArrangedSubview(item) }
+    for item in [passthrough, karabiner, omarchyNote] { content.addArrangedSubview(item) }
+    for (_, button) in scrolling {
+      bind(button, #selector(toggleScrolling(_:)))
+      content.addArrangedSubview(button)
+    }
+    content.addArrangedSubview(access)
   }
 
   override func refresh() {
@@ -222,8 +232,12 @@ final class KeyboardPane: SettingsPane {
     karabiner.isHidden = !(secondary && defaults.omarchyPassthrough && Karabiner.available
       && !Karabiner.configured)
     omarchyNote.stringValue = secondary
-      ? "Send every key to Omarchy while its desktop is focused."
+      ? "Send keys to Omarchy while its desktop is focused. Press ⌃⌥Esc to use Mac shortcuts."
       : "Available on a Secondary Mac connected to Omarchy."
+    for (reversal, button) in scrolling {
+      button.state = defaults.bool(forKey: reversal.rawValue) ? .on : .off
+      button.isEnabled = secondary
+    }
     let needsAccess = main && (defaults.forwardSystemShortcuts || mode != .never)
       || secondary && defaults.omarchyPassthrough
     access.isHidden = !needsAccess || AXIsProcessTrusted()
@@ -244,6 +258,10 @@ final class KeyboardPane: SettingsPane {
   @objc private func toggleBinding(_ sender: NSButton) {
     guard let binding = bindings.first(where: { $0.1 === sender })?.0 else { return }
     UserDefaults.standard.set(sender.state == .on, forKey: binding.rawValue)
+  }
+  @objc private func toggleScrolling(_ sender: NSButton) {
+    guard let reversal = scrolling.first(where: { $0.1 === sender })?.0 else { return }
+    UserDefaults.standard.set(sender.state == .on, forKey: reversal.rawValue)
   }
   @objc private func togglePassthrough() {
     UserDefaults.standard.omarchyPassthrough = passthrough.state == .on

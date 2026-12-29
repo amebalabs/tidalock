@@ -38,7 +38,7 @@ Prefer to do it by hand? [Download Tidalock.zip](https://github.com/amebalabs/ti
 
 ### On Omarchy
 
-Install Rust stable, pkgconf, OpenSSL and the SDL2 compatibility libraries. Then download and extract the [v0.7.0 source](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.7.0.tar.gz) and run this from its folder:
+Install Rust stable, pkgconf, OpenSSL and the SDL2 compatibility libraries. Then download and extract the [v0.8.0 source](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.8.0.tar.gz) and run this from its folder:
 
 ```sh
 ./linux/desktop/install.sh
@@ -192,13 +192,17 @@ Your windows and workspaces stay put when you disconnect. If you plug in a monit
 
 This needs v0.2.0 or later on both computers. See [display limits and testing](linux/README.md#headless-omarchy) for the technical requirements.
 
+### Change the scroll direction in Omarchy
+
+Scrolling in the viewer follows the Mac’s **Natural scrolling** setting, not the one in Omarchy. If it feels backwards, open **Settings… → Keyboard & Gestures** and reverse the mouse wheel, or the trackpad and Magic Mouse. This only affects Omarchy and needs v0.8.0 or later on the Mac.
+
 ### Use Omarchy keyboard shortcuts from the Mac
 
 Choose **Control Omarchy**, then turn on **Keyboard Passthrough to Omarchy** in Tidalock’s menu or in **Settings… → Keyboard & Gestures**. While the viewer has focus, keys like ⌘W, ⌘Q and ⌃⌘F go to Omarchy. Allow Accessibility to send macOS system shortcuts too. macOS still keeps a few shortcuts and media keys.
 
-To get your Mac shortcuts back, click another app. In full screen, move the pointer to the top of the screen to reach the menu.
+To get your Mac shortcuts back, press **⌃⌥Esc**. Passthrough stays on, but the keyboard belongs to your Mac until you come back, so you can use shortcuts such as ⌃← and ⌃→ to switch Spaces. Click the viewer, return to it from another app, or press ⌃⌥Esc again to resume.
 
-This needs v0.3.0 or later on both computers.
+Passthrough needs v0.3.0 or later on both computers. ⌃⌥Esc needs v0.8.0 or later on the Mac.
 
 <details>
 <summary>If you use Karabiner-Elements</summary>

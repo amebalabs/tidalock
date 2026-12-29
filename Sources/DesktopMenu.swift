@@ -125,6 +125,7 @@ extension Controller {
     viewer.updateShortcuts()
     settings?.refresh()
   }
+  @objc func toggleKeyboardRelease() { viewer?.toggleKeyboardRelease() }
   @objc func setupKarabiner() {
     viewer?.resignControl()
     defer { viewer?.updateShortcuts() }
