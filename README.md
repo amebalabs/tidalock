@@ -81,7 +81,7 @@ The [Linux guide](linux/README.md) covers network setup, firewall rules and the 
 
 ## Mac-to-Mac display and controls
 
-Open Settings with **⌘,** or from the Tidalock icon in the menu bar. Display size is set on the Mac being shared. Shortcuts and swipes are set on the Mac you’re sitting at.
+Open Settings with **⌘,** or from the Tidalock icon in the menu bar. The icon shows what Tidalock is doing; point at it for details. Display size is set on the Mac being shared. Shortcuts and swipes are set on the Mac you’re sitting at.
 
 ### Choose a workspace size
 
@@ -150,7 +150,7 @@ Dictate, take calls or use voice input on the shared Mac with the microphone in 
 
 The shared Mac switches to **Tidalock Microphone** when sound arrives and switches back when it stops. If an app there has its own microphone setting, choose **Tidalock Microphone** in it.
 
-Look for **Mic On** in your menu bar to know when you’re sending. To stop, click **Stop Mic** in the viewer’s title bar.
+The Tidalock icon in your menu bar turns into a microphone while you’re sending. To stop, click **Stop Mic** in the viewer’s title bar.
 
 > [!NOTE]
 > While the microphone is on, it sends continuously, even if no app is listening. Any app with microphone access on the shared Mac can hear it.

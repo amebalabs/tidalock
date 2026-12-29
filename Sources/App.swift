@@ -717,8 +717,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   func startSharing(_ session: Session, control: Bool) {
     waiting = false
     recovery.connected()
-    statusItem?.button?.image = NSImage(
-      systemSymbolName: "rectangle.on.rectangle.fill", accessibilityDescription: "Sharing screen")
     heading(
       control ? "Sharing with control" : "Sharing for viewing",
       session.nativeDisplay ? "Sharing your built-in display." : "Sharing Tidalock (\(session.virtualExtent.streamName)).",
@@ -804,8 +802,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     viewer = nil
     request = nil
-    statusItem?.button?.image = NSImage(
-      systemSymbolName: "rectangle.on.rectangle", accessibilityDescription: "Tidalock")
     if pairing != nil {
       recovery.retry(after: Date())
       home()
