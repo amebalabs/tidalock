@@ -677,6 +677,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         try session.send(approval)
         viewer = try Viewer(
           session, control: control, displayMode: mode, physicalKeys: peer.info.physicalKeys == true)
+        viewer?.installAudioButtons(self)
       } catch { end(error.localizedDescription) }
       return
     }
@@ -725,7 +726,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var buttons = [button("Pause Sharing", #selector(togglePause))]
     if !session.nativeDisplay {
       buttons.append(button("Display Settings…", #selector(showScalePanel)))
-      if canConfigureAudio { buttons.append(button("Audio…", #selector(showAudioPanel))) }
+      if canConfigureAudio, settingsState.audioRole == .secondary { buttons.append(button("Audio…", #selector(showAudioPanel))) }
     }
     row(buttons)
     window.orderOut(nil)

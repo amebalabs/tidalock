@@ -38,7 +38,7 @@ Prefer to do it by hand? [Download Tidalock.zip](https://github.com/amebalabs/ti
 
 ### On Omarchy
 
-Install Rust stable, pkgconf, OpenSSL and the SDL2 compatibility libraries. Then download and extract the [v0.8.1 source](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.8.1.tar.gz) and run this from its folder:
+Install Rust stable, pkgconf, OpenSSL and the SDL2 compatibility libraries. Then download and extract the [v0.9.0 source](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.9.0.tar.gz) and run this from its folder:
 
 ```sh
 ./linux/desktop/install.sh
@@ -196,6 +196,19 @@ This needs v0.2.0 or later on both computers. See [display limits and testing](l
 
 Scrolling in the viewer follows the Mac’s **Natural scrolling** setting, not the one in Omarchy. If it feels backwards, open **Settings… → Keyboard & Gestures** and reverse the mouse wheel, or the trackpad and Magic Mouse. This only affects Omarchy and needs v0.8.0 or later on the Mac.
 
+### Hear Omarchy and use your Mac’s microphone there
+
+Both are off until you turn them on. On the Mac, open **Settings… → Audio** while it’s connected to Omarchy, or click **Audio…** in the viewer’s title bar.
+
+- **Play Remote Audio** plays Omarchy’s sound on your Mac. Omarchy’s own speakers keep playing too. This also works in view-only sessions.
+- **Send Microphone** adds an input called **Tidalock Microphone** on Omarchy. It needs **Control Omarchy**, and there’s no driver to install.
+
+Omarchy switches to **Tidalock Microphone** the first time you use it after logging in, and goes back to its previous input when you stop. If you pick a different input on Omarchy, Tidalock keeps your choice.
+
+Use headphones for calls. Otherwise your Mac’s microphone can pick up Omarchy’s sound from its speakers.
+
+This needs v0.9.0 or later on both computers. It doesn’t work when you view the Mac from Omarchy.
+
 ### Use Omarchy keyboard shortcuts from the Mac
 
 Choose **Control Omarchy**, then turn on **Keyboard Passthrough to Omarchy** in Tidalock’s menu or in **Settings… → Keyboard & Gestures**. While the viewer has focus, keys like ⌘W, ⌘Q and ⌃⌘F go to Omarchy. Allow Accessibility to send macOS system shortcuts too. macOS still keeps a few shortcuts and media keys.
@@ -235,8 +248,8 @@ Good to know:
 | UDP 49378 | Finding the other computer |
 | TCP 49379 | Video and input |
 | TCP 49380 | Menu commands |
-| TCP 49381 | System audio between Macs |
-| TCP 49382 | Microphone between Macs |
+| TCP 49381 | System audio |
+| TCP 49382 | Microphone |
 
 Both computers need an IPv4 address on the cable’s network interface.
 

@@ -49,9 +49,12 @@ struct SettingsState {
 
   var audioReason: String? {
     if let setupReason { return setupReason }
-    if !paired { return "Pair with another Mac to change audio settings." }
-    return linkedToOmarchy ? "Not available while connected to Omarchy." : nil
+    return paired ? nil : "Pair with another computer to change audio settings."
   }
+
+  // Audio follows the person. A Secondary Mac linked to Omarchy is the one
+  // they sit at when viewing it.
+  var audioRole: Role? { linkedToOmarchy && role == .secondary ? .main : role }
 }
 
 class SettingsPane: NSViewController {

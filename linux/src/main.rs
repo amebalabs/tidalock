@@ -1,3 +1,4 @@
+mod audio;
 #[cfg(test)]
 mod bench;
 mod capture;

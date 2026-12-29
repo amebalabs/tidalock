@@ -93,38 +93,54 @@ final class AudioLink {
   }
 
   func poll(_ app: Controller) {
-    let sharing = app.host != nil
+    // The Mac with the viewer is where the person sits, whoever connected first.
+    let role: Role = app.host != nil ? .secondary : .main
     guard let video = app.active, !app.waiting, !app.sleeping, !app.sessionInactive,
-      !video.nativeDisplay, video.reverseControl == nil, let pair = app.pairing,
+      !video.nativeDisplay, let pair = app.pairing,
       let peer = app.request, peer.info.key == pair.remoteKey,
-      sharing || app.viewer != nil,
-      enabled(sharing ? .secondary : .main)
+      app.host != nil || app.viewer != nil,
+      enabled(role)
     else { stop(); return }
+    // Omarchy opens every connection itself, so this Mac listens while viewing it.
+    let omarchy = video.reverseControl != nil
+    let listening = omarchy || role == .secondary
     guard connection == nil, ProcessInfo.processInfo.systemUptime >= retryAfter else { return }
     // Wait for the first decoded frame, but keep audio across capture restarts.
-    if sharing && app.host?.readyForAudio != true { return }
+    if role == .secondary && app.host?.readyForAudio != true { return }
     let channel = self.channel
     let mic = channel == .microphone
-    if let problem = setupProblem(sharing ? .secondary : .main) {
+    if mic && video.reverseControl == false {
+      status = .message("The microphone needs control of Omarchy")
+      return
+    }
+    if let problem = setupProblem(role) {
       listener = nil
       status = .message(problem)
       return
     }
-    guard let current = app.discovery.peer, current.ip == peer.ip,
-      current.info.key == pair.remoteKey, (mic ? current.info.microphone : current.info.audio) == true
-    else {
-      listener = nil
-      status = .message(mic ? "Waiting for microphone on the other Mac" : "Waiting for audio on the other Mac")
-      return
+    // Omarchy stops announcing itself once connected.
+    if !omarchy {
+      guard let current = app.discovery.peer, current.ip == peer.ip,
+        current.info.key == pair.remoteKey, (mic ? current.info.microphone : current.info.audio) == true
+      else {
+        listener = nil
+        status = .message(mic ? "Waiting for microphone on the other Mac" : "Waiting for audio on the other Mac")
+        return
+      }
     }
 
     var accepted: Wire?
-    if sharing {
-      if !mic { guard #available(macOS 14.2, *) else { return } }
+    if listening {
+      if !mic && role == .secondary { guard #available(macOS 14.2, *) else { return } }
       if listener == nil, let ip = try? bridgeAddress() {
         listener = try? Wire.connect(ip, listen: true, port: channel.port)
       }
-      guard let (wire, ip) = listener?.incoming(), ip == peer.ip else { return }
+      guard let (wire, ip) = listener?.incoming(), ip == peer.ip else {
+        if omarchy && status == nil {
+          status = .message("Waiting for Omarchy. Audio needs Tidalock 0.9.0 or later there.")
+        }
+        return
+      }
       accepted = wire
     }
     let incoming = accepted
@@ -153,13 +169,13 @@ final class AudioLink {
       }
       do {
         // Resolve a missing input locally before opening another channel on the host.
-        let sendingMic = mic && !sharing
+        let sendingMic = mic && role == .main
         let selection = sendingMic ? UserDefaults.standard.string(forKey: Microphone.selection) : nil
         let device = sendingMic ? Microphone.source(selection) : nil
         if sendingMic && device == nil { throw Fault.audioUnavailable }
         let wire = try incoming ?? Wire.connect(peer.ip, listen: false, port: channel.port)
         try attempt.attach(wire)
-        let link = try Session(wire, identity: identity, peer: peer.info.key, host: sharing,
+        let link = try Session(wire, identity: identity, peer: peer.info.key, host: listening,
                                audioFor: video, channel: channel)
         let inputName = device?.localizedName
         let ready: (PCMFormat) -> Void = { format in
@@ -183,7 +199,7 @@ final class AudioLink {
           } else {
             try Self.receiveMicrophone(link, ready: ready)
           }
-        } else if sharing {
+        } else if role == .secondary {
           if #available(macOS 14.2, *) { try Self.transmit(link, mute: mute, ready: ready) }
         } else {
           try Self.receive(link, ready: ready)

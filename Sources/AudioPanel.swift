@@ -30,11 +30,11 @@ extension Controller {
   var audioHeading: String? {
     guard active != nil, !waiting, let peer = request?.info.name else { return nil }
     if hiddenViewer { return "Connected to \(peer)" }
-    return role == .main ? "Viewing \(peer)" : "Sharing with \(peer)"
+    return viewer != nil ? "Viewing \(peer)" : "Sharing with \(peer)"
   }
 
   @objc func toggleViewerMic() {
-    guard canConfigureAudio, role == .main, viewer != nil, !hiddenViewer else { return }
+    guard canConfigureAudio, settingsState.audioRole == .main, viewer != nil, !hiddenViewer else { return }
     setAudio(Microphone.send, enabled: !microphone.advertise(.main))
   }
 
@@ -52,7 +52,7 @@ extension Controller {
       let peer = pairing?.remoteKey
       AVCaptureDevice.requestAccess(for: .audio) { allowed in
         DispatchQueue.main.async {
-          guard self.pairing?.remoteKey == peer, self.role == .main else { return }
+          guard self.pairing?.remoteKey == peer, self.settingsState.audioRole == .main else { return }
           if allowed {
             UserDefaults.standard.set(true, forKey: Microphone.send)
           } else {
@@ -197,8 +197,10 @@ final class AudioPanel: NSObject, NSMenuDelegate {
 
   func refresh() {
     let main = role == .main
-    let peer = app.request?.info.name ?? "your paired Mac"
-    let title = app.audioHeading ?? (main ? "Viewing Mac" : "Shared Mac")
+    let omarchy = app.settingsState.linkedToOmarchy
+    let peer = app.request?.info.name ?? (omarchy ? "Omarchy" : "your paired Mac")
+    let title = app.audioHeading
+      ?? (omarchy ? "When viewing Omarchy" : main ? "Viewing Mac" : "Shared Mac")
     if heading.stringValue != title { heading.stringValue = title }
     for (key, button) in options {
       let enabled = key == Microphone.send ? app.microphone.advertise(.main)
