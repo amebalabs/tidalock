@@ -154,6 +154,9 @@ pub fn share(session: Session) -> Result<()> {
     let pending = resize.clone();
     let mut capture = Capture::new()?;
     let mut input = control.then(Control::new).transpose()?;
+    let _cursor = control
+        .then(crate::display::HiddenCursor::new)
+        .transpose()?;
     let (send, acks) = mpsc::sync_channel(2);
     thread::spawn(move || {
         let mut receive = || -> Result<()> {
