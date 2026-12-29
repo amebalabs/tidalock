@@ -222,7 +222,7 @@ final class KeyboardPane: SettingsPane {
     karabiner.isHidden = !(secondary && defaults.omarchyPassthrough && Karabiner.available
       && !Karabiner.configured)
     omarchyNote.stringValue = secondary
-      ? "Send every key to Omarchy while its desktop is focused."
+      ? "Send keys to Omarchy while its desktop is focused. Press ⌃⌥Esc to use Mac shortcuts."
       : "Available on a Secondary Mac connected to Omarchy."
     let needsAccess = main && (defaults.forwardSystemShortcuts || mode != .never)
       || secondary && defaults.omarchyPassthrough

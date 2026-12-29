@@ -90,6 +90,12 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
     if let viewer, viewer.supportsPassthrough {
       let enabled = UserDefaults.standard.omarchyPassthrough
       add("Keyboard Passthrough to Omarchy", #selector(togglePassthrough)).state = enabled ? .on : .off
+      if viewer.surface.passthrough || viewer.surface.keyboardReleased {
+        let title = viewer.surface.keyboardReleased ? "Resume Keyboard Passthrough" : "Release Keyboard to This Mac"
+        let item = add(title, #selector(toggleKeyboardRelease))
+        item.keyEquivalent = "\u{1b}"
+        item.keyEquivalentModifierMask = [.control, .option]
+      }
       if enabled && !AXIsProcessTrusted() {
         add(accessibilityTitle, #selector(enableSystemShortcuts))
       }

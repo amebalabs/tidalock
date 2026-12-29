@@ -196,7 +196,7 @@ This needs v0.2.0 or later on both computers. See [display limits and testing](l
 
 Choose **Control Omarchy**, then turn on **Keyboard Passthrough to Omarchy** in Tidalock’s menu or in **Settings… → Keyboard & Gestures**. While the viewer has focus, keys like ⌘W, ⌘Q and ⌃⌘F go to Omarchy. Allow Accessibility to send macOS system shortcuts too. macOS still keeps a few shortcuts and media keys.
 
-To get your Mac shortcuts back, click another app. In full screen, move the pointer to the top of the screen to reach the menu.
+To get your Mac shortcuts back, press **⌃⌥Esc**. Passthrough stays on, but the keyboard belongs to your Mac until you come back, so you can use shortcuts such as ⌃← and ⌃→ to switch Spaces. Click the viewer, return to it from another app, or press ⌃⌥Esc again to resume.
 
 This needs v0.3.0 or later on both computers.
 
