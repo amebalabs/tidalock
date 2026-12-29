@@ -333,7 +333,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       link("Forget Computer…", #selector(forget))
       return
     }
-    if let peer = previous, peer.info.role == role {
+    // Omarchy always announces itself as Main, in both directions.
+    if let peer = previous, peer.info.adaptive == true, role == .main {
+      heading(
+        "Omarchy needs a Secondary Mac",
+        "Choose Secondary Mac on this Mac to view or control Omarchy.",
+        model: peer.info.model)
+      row([button("Change Role…", #selector(choose), primary: true)])
+    } else if let peer = previous, peer.info.role == role {
       heading(
         "Both Macs are set as " + role.title,
         "Change the role on one Mac. The Main Mac controls the Secondary Mac.",

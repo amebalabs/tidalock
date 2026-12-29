@@ -13,7 +13,11 @@ TIDALOCK_INTERFACE=thunderbolt0
 TIDALOCK_PEER=169.254.10.2
 ```
 
-Disconnect and run `systemctl --user restart tidalock-menu` after edits. Remove a stale peer override before rediscovering the Mac. Initial pairing always requires discovery.
+Disconnect and run `systemctl --user restart tidalock-menu` after edits. Pin an address only when the Mac’s Thunderbolt Bridge uses a manual IPv4 address. Self-assigned `169.254.x.x` addresses can change when the cable is reconnected. If the fixed address stops answering, Tidalock rediscovers the Mac and still requires its saved key. Initial pairing always uses discovery.
+
+### Reset pairing
+
+Choosing a new role or **Forget Computer** on the Mac discards its pairing. Omarchy then reports that the Mac no longer accepts this PC and stops retrying. Choose **Forget Mac and pair again** in the Tidalock menu, or run `~/.local/lib/tidalock/tidalockctl forget`. Then choose **Built-in display** and confirm **Pair & Allow** on the Mac.
 
 ## Choose a direction
 

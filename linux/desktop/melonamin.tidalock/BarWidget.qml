@@ -12,25 +12,28 @@ BarWidget {
   implicitHeight: button.implicitHeight
   property bool popupOpen: false
   property bool linked: false
+  property bool linkRejected: false
   property string mode: ""
   property string phase: "idle"
   property bool failed: false
   readonly property bool live: phase === "live"
   readonly property bool sharing: mode === "watch" || mode === "reverse"
-  readonly property string summary: failed ? strings.t("error") : live ? strings.t(mode + "Status")
+  readonly property bool unpaired: phase === "unpaired" || linkRejected
+  readonly property string summary: failed ? strings.t("error") : unpaired ? strings.t("unpaired")
+    : live ? strings.t(mode + "Status")
     : mode ? strings.t(phase) : strings.t(linked ? "ready" : "offline")
   readonly property string runtime: Quickshell.env("XDG_RUNTIME_DIR") + "/tidalock."
   function close() { popupOpen = false }
   function open() { popupOpen = true }
   function togglePanel() { popupOpen = !popupOpen }
   function selectMode(next) {
-    if (action.running || !["stop","native","virtual","watch","reverse"].includes(next)) return
+    if (action.running || !["stop","native","virtual","watch","reverse","forget"].includes(next)) return
     failed = false
     action.command = [Quickshell.env("HOME") + "/.local/lib/tidalock/tidalockctl", next]
     action.running = true
   }
   function readState(value) {
-    const match = /^(native|virtual|watch|reverse) (live|connecting|retry|waiting)$/.exec(value.trim())
+    const match = /^(native|virtual|watch|reverse) (live|connecting|retry|waiting|unpaired)$/.exec(value.trim())
     mode = match ? match[1] : ""
     phase = match ? match[2] : "idle"
   }
@@ -49,8 +52,14 @@ BarWidget {
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
-    onLoaded: root.linked = text().trim() === "linked"
-    onLoadFailed: root.linked = false
+    onLoaded: {
+      root.linked = text().trim() === "linked"
+      root.linkRejected = text().trim() === "unpaired"
+    }
+    onLoadFailed: {
+      root.linked = false
+      root.linkRejected = false
+    }
   }
   Process {
     id: action
@@ -96,7 +105,7 @@ BarWidget {
     foreground: Commons.Color.popups.text
     selected: root.mode === verb
     text: strings.t(verb)
-    enabled: !action.running && (!selected || root.phase === "retry")
+    enabled: !action.running && (!selected || root.phase === "retry" || root.phase === "unpaired")
     onClicked: root.selectMode(verb)
     Label {
       anchors.right: parent.right
@@ -162,6 +171,18 @@ BarWidget {
       Section { text: strings.t("linux") }
       Choice { verb: "reverse"; iconText: "󰌌" }
       Choice { verb: "watch"; iconText: "󰈈" }
+      PanelSeparator { visible: root.unpaired }
+      Button {
+        visible: root.unpaired
+        width: parent.width
+        height: Style.space(34)
+        leftAlign: true
+        text: strings.t("forget")
+        iconText: "󰌊"
+        foreground: Commons.Color.popups.text
+        enabled: !action.running
+        onClicked: root.selectMode("forget")
+      }
       PanelSeparator { visible: root.mode !== "" }
       Button {
         visible: root.mode !== ""
