@@ -50,6 +50,12 @@ fn keycode(mac: u64) -> Option<u16> {
     (code != 0).then_some(code)
 }
 
+// Left, right, middle, back and forward. Mice can have more buttons with no
+// agreed meaning, so ignore those instead of ending the session.
+fn button(mac: u64) -> Option<u32> {
+    (mac <= 4).then(|| 272 + mac as u32)
+}
+
 // Only passthrough opts into NX_DEVICE* bits. Pointer events may only carry
 // the aggregate flag, so preserve the last known side(s) until release.
 fn modifiers(flags: u64, physical: bool, held: &BTreeSet<u16>) -> [(u16, bool); 8] {
@@ -171,16 +177,16 @@ impl Control {
                     .motion_absolute(time, position("x")?, position("y")?, 65536, 65536);
                 if matches!(kind, "down" | "up") {
                     let b = m["button"].as_u64().context("missing button")?;
-                    ensure!(b <= 4, "unsupported pointer button");
-                    let code = 272 + b as u32;
-                    let state = if kind == "down" {
-                        self.buttons.insert(code);
-                        ButtonState::Pressed
-                    } else {
-                        self.buttons.remove(&code);
-                        ButtonState::Released
-                    };
-                    self.pointer.button(time, code, state);
+                    if let Some(code) = button(b) {
+                        let state = if kind == "down" {
+                            self.buttons.insert(code);
+                            ButtonState::Pressed
+                        } else {
+                            self.buttons.remove(&code);
+                            ButtonState::Released
+                        };
+                        self.pointer.button(time, code, state);
+                    }
                 }
                 if kind == "scroll" {
                     for (name, axis) in
@@ -219,6 +225,14 @@ mod tests {
             assert_eq!(keycode(mac), Some(183 + index as u16));
         }
         assert_eq!(keycode(65535), None);
+    }
+    #[test]
+    fn extra_buttons_are_ignored() {
+        assert_eq!(button(0), Some(272));
+        assert_eq!(button(4), Some(276));
+        for extra in [5, 31, u64::MAX] {
+            assert_eq!(button(extra), None);
+        }
     }
     #[test]
     fn modifier_snapshots() {
