@@ -1,3 +1,21 @@
+## v0.8.0
+
+Get your Mac shortcuts back with one key combination while controlling Omarchy, and choose which way your mouse and trackpad scroll there.
+
+### Release the keyboard
+
+- Press **⌃⌥Esc** to use Mac shortcuts such as ⌃← and ⌃→ without turning off Keyboard Passthrough to Omarchy. The same command is in the menu bar menu.
+- Click the viewer, return to it from another app, or press **⌃⌥Esc** again to resume. A notice stays over the desktop while the keyboard is released.
+
+### Scroll direction in Omarchy
+
+- Reverse the mouse wheel, or the trackpad and Magic Mouse, under **Settings… → Keyboard & Gestures**. Scrolling on your Mac doesn’t change.
+
+### Upgrade
+
+Only the Mac viewing Omarchy needs this version for the new controls.
+
+
 ## v0.7.0
 
 Tidalock now keeps its preferences in one Settings window. Open it with **⌘,** or choose **Settings…** from the menu bar icon. This release also fixes a display picker that could open with all its sizes collapsed in the corner.
