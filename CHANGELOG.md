@@ -1,3 +1,23 @@
+## v0.8.1
+
+Fixes disconnects, pairing recovery and a duplicate cursor when you use Omarchy from a Mac.
+
+### Omarchy
+
+- Extra mouse buttons no longer end the session. Left, right, middle, back and forward work as before, and other buttons are ignored.
+- Omarchy’s own cursor is hidden while the Mac controls it, so you see one pointer. View-only sharing still shows it.
+- If the Mac’s fixed Thunderbolt address stops answering, Tidalock finds the Mac again and still requires its saved key.
+- When the Mac no longer accepts the pairing, Tidalock stops retrying and offers **Forget Mac and pair again** in the bar menu.
+
+### Mac
+
+- A Main Mac connected to Omarchy now explains that Omarchy needs a Secondary Mac and offers **Change Role…**.
+
+### Upgrade
+
+Install v0.8.1 on Omarchy to get these fixes. Extract the [v0.8.1 source archive](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.8.1.tar.gz) and run `./linux/desktop/install.sh` from its root. Existing pairings keep working.
+
+
 ## v0.8.0
 
 Get your Mac shortcuts back with one key combination while controlling Omarchy, and choose which way your mouse and trackpad scroll there.
