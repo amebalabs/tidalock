@@ -38,7 +38,7 @@ Prefer to do it by hand? [Download Tidalock.zip](https://github.com/amebalabs/ti
 
 ### On Omarchy
 
-Install Rust stable, pkgconf, OpenSSL and the SDL2 compatibility libraries. Then download and extract the [v0.8.0 source](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.8.0.tar.gz) and run this from its folder:
+Install Rust stable, pkgconf, OpenSSL and the SDL2 compatibility libraries. Then download and extract the [v0.8.1 source](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.8.1.tar.gz) and run this from its folder:
 
 ```sh
 ./linux/desktop/install.sh
