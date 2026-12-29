@@ -19,6 +19,42 @@ use std::{
     time::{Duration, Instant},
 };
 
+// The Mac no longer holds the key this PC pinned, or holds a different one.
+// Retrying cannot succeed until the user forgets the pairing on one side.
+#[derive(Debug)]
+pub struct Rejected(&'static str);
+impl std::fmt::Display for Rejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} If Tidalock was reset or Omarchy was forgotten on the Mac, run `tidalockctl forget` and pair again.",
+            self.0
+        )
+    }
+}
+impl std::error::Error for Rejected {}
+
+// The first record from the Mac is the earliest proof that both ends derived
+// the same keys. A decryption failure there means the pairings differ.
+fn first_record(e: anyhow::Error) -> anyhow::Error {
+    if e.downcast_ref::<openssl::error::ErrorStack>().is_some() {
+        Rejected("The Mac no longer accepts this pairing.").into()
+    } else {
+        e
+    }
+}
+
+// A fixed address can go stale when link-local addresses are renegotiated.
+fn unreachable(e: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::*;
+    e.downcast_ref::<std::io::Error>().is_some_and(|e| {
+        matches!(
+            e.kind(),
+            HostUnreachable | NetworkUnreachable | ConnectionRefused | TimedOut
+        )
+    })
+}
+
 pub struct Channel {
     socket: TcpStream,
     key: [u8; 32],
@@ -143,10 +179,12 @@ fn discover(
             if key.len() != 32 || key == public {
                 continue;
             }
-            ensure!(
-                pin.is_none_or(|p| p == key),
-                "Mac key changed. Refusing to connect. Verify the Mac before resetting pairing."
-            );
+            if pin.is_some_and(|p| p != key) {
+                return Err(Rejected(
+                    "Mac key changed. Refusing to connect. Verify the Mac before resetting pairing.",
+                )
+                .into());
+            }
             addr.set_port(49379);
             // Give the Mac's polling loop time to register our beacon before accept().
             udp.send_to(&beacon, "255.255.255.255:49378")?;
@@ -198,13 +236,23 @@ pub fn connect(
         None => PKey::generate_x25519()?,
     };
     let public = identity.raw_public_key()?;
-    let (addr, peer, supports_tiles, desktop) = discover(
-        device,
-        &public,
-        saved.as_ref().map(|d| &d[32..]),
-        rate.is_some(),
-        direct,
-    )?;
+    let pin = saved.as_ref().map(|d| &d[32..]);
+    // Pairing needs the Mac's beacon, so a fixed address applies only once paired.
+    let direct = direct.filter(|_| pin.is_some());
+    let mut found = discover(device, &public, pin, rate.is_some(), direct)?;
+    let (mut rx, mut tx) = match channels(device, found.0, &identity, &found.1, b"DSS4") {
+        Err(e) if direct.is_some() && unreachable(&e) => {
+            eprintln!(
+                "Mac not reachable at {}: {e}. Searching on {device}…",
+                found.0.ip()
+            );
+            // Discovery still requires the pinned key.
+            found = discover(device, &public, pin, rate.is_some(), None)?;
+            channels(device, found.0, &identity, &found.1, b"DSS4")?
+        }
+        result => result?,
+    };
+    let (addr, peer, supports_tiles, desktop) = found;
     let native = mode == Mode::Native || (mode == Mode::Auto && desktop && rate.is_some());
     let reverse = matches!(mode, Mode::Reverse(_));
     ensure!(
@@ -215,7 +263,6 @@ pub fn connect(
         !(native || reverse) || (desktop && supports_tiles && rate.is_some()),
         "This mode requires the desktop-enabled Mac build and tiles"
     );
-    let (mut rx, mut tx) = channels(device, addr, &identity, &peer, b"DSS4")?;
     // Both endpoints must offer TIL1 to switch away from the strip codec.
     let offer = rate.filter(|_| supports_tiles);
     if let Some(rate) = offer {
@@ -232,7 +279,7 @@ pub fn connect(
     } else {
         tx.send(b"ready")?
     }
-    let answer = rx.recv(5)?;
+    let answer = rx.recv(5).map_err(first_record)?;
     let negotiated = match answer.as_slice() {
         b"ready" => None,
         [b'T', b'I', b'L', b'1', remote @ 60..=120] => offer.map(|r| r.min(*remote)),
@@ -381,16 +428,30 @@ pub fn menu(device: &str, dir: &Path, ip: Option<std::net::Ipv4Addr>) -> Result<
     let pair = fs::read(dir.join("pair")).context("Pair the Mac before enabling the menu")?;
     ensure!(pair.len() == 64, "invalid pairing");
     let identity = PKey::private_key_from_raw_bytes(&pair[..32], Id::X25519)?;
-    let ip = match ip {
-        Some(ip) => ip,
-        None => fs::read_to_string(dir.join("address"))
-            .context("Connect to the Mac first")?
-            .trim()
-            .parse()?,
+    // Video sessions refresh the cached address after each authenticated
+    // discovery, so it can recover from a stale fixed address.
+    let cached = fs::read_to_string(dir.join("address"))
+        .ok()
+        .and_then(|a| a.trim().parse().ok());
+    let mut candidates = ip.into_iter().chain(cached.filter(|c| Some(*c) != ip));
+    let mut ip = candidates.next().context("Connect to the Mac first")?;
+    let (mut rx, mut tx) = loop {
+        match channels(device, (ip, 49380).into(), &identity, &pair[32..], b"DSM1") {
+            Err(e) if unreachable(&e) => match candidates.next() {
+                Some(next) => {
+                    eprintln!("Mac menu not reachable at {ip}: {e}. Trying {next}…");
+                    ip = next;
+                }
+                None => return Err(e),
+            },
+            result => break result?,
+        }
     };
-    let (mut rx, mut tx) = channels(device, (ip, 49380).into(), &identity, &pair[32..], b"DSM1")?;
     tx.send(b"ready")?;
-    ensure!(rx.recv(5)? == b"ready", "Mac menu handshake rejected");
+    ensure!(
+        rx.recv(5).map_err(first_record)? == b"ready",
+        "Mac menu handshake rejected"
+    );
     rx.socket.set_read_timeout(None)?;
     let controller = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)

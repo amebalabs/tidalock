@@ -3,6 +3,7 @@ set -euo pipefail
 runtime=${XDG_RUNTIME_DIR:?}
 state=$runtime/tidalock.state
 link=$runtime/tidalock.link
+pairing=${XDG_STATE_HOME:-$HOME/.local/state}/tidalock
 units=(tidalock-reverse.service tidalock-desktop@native.service tidalock-desktop@virtual.service tidalock-desktop@watch.service)
 peer=()
 if [[ -n ${TIDALOCK_PEER:-} ]]; then peer=(--peer "$TIDALOCK_PEER"); fi
@@ -13,7 +14,9 @@ wait_for_link() {
 }
 action=${1:-}
 case "$action" in
-    linked|offline) echo "$action" > "$link"; exit ;;
+    linked) echo linked > "$link"; exit ;;
+    # tidalock exits with 3 when the Mac rejects the saved pairing.
+    offline) if [[ ${EXIT_STATUS:-} == 3 ]]; then echo unpaired; else echo offline; fi > "$link"; exit ;;
     menu) wait_for_link; exec "$HOME/.cargo/bin/tidalock" --menu-link "${device[@]}" "${peer[@]}" ;;
     run)
         mode=${2:?}
@@ -30,7 +33,27 @@ case "$action" in
         exec "$HOME/.cargo/bin/tidalock" "${args[@]}" "${device[@]}" "${peer[@]}"
         ;;
     ended)
-        if [[ ${SERVICE_RESULT:-} == success ]]; then echo idle; else echo "$2 retry"; fi > "$state"
+        # Restore the Hyprland cursor if a controlled share was killed.
+        cursor=$runtime/tidalock.cursor
+        if [[ -f $cursor ]]; then
+            hidden=$(<"$cursor")
+            if [[ $hidden == true || $hidden == false ]] &&
+                hyprctl eval "hl.config({ cursor = { invisible = $hidden } })" >/dev/null; then
+                rm -f "$cursor"
+            fi
+        fi
+        if [[ ${SERVICE_RESULT:-} == success ]]; then echo idle
+        elif [[ ${EXIT_STATUS:-} == 3 ]]; then echo "$2 unpaired"
+        else echo "$2 retry"; fi > "$state"
+        exit ;;
+    # Local only: the Mac cannot reach this through the remote allowlist below.
+    forget)
+        exec 9>"$runtime/tidalock.lock"
+        flock -w 8 9 || exit 2
+        systemctl --user stop tidalock-menu.service "${units[@]}" || exit 2
+        rm -f "$pairing/pair" "$pairing/address"
+        echo idle > "$state"
+        echo offline > "$link"
         exit ;;
     # The menu link authenticates the paired Mac. Use the same allowlist as local clicks.
     remote) action=${2:?} ;;

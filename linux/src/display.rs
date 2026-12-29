@@ -99,6 +99,59 @@ impl Mode {
     }
 }
 
+// Hyprland composites software cursors into screencopy frames even when the
+// client asks for none, and headless outputs always use one. While the Mac
+// controls Omarchy it draws its own pointer, so hide Hyprland's to avoid a
+// second, delayed cursor. tidalockctl restores the recorded value if this
+// process is killed before Drop runs.
+pub struct HiddenCursor {
+    previous: bool,
+    marker: Option<std::path::PathBuf>,
+}
+impl HiddenCursor {
+    pub fn new() -> Result<Self> {
+        let marker = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(|dir| std::path::PathBuf::from(dir).join("tidalock.cursor"));
+        // A leftover marker holds the user's value from an unclean exit.
+        let previous = match marker
+            .as_ref()
+            .and_then(|m| std::fs::read_to_string(m).ok())
+        {
+            Some(saved) => saved.trim() == "true",
+            None => {
+                let option: serde_json::Value =
+                    serde_json::from_str(&hypr(&["getoption", "cursor:invisible", "-j"])?)?;
+                option["bool"]
+                    .as_bool()
+                    .context("missing cursor:invisible")?
+            }
+        };
+        if let Some(m) = &marker {
+            std::fs::write(m, previous.to_string())?;
+        }
+        set_invisible(true)?;
+        Ok(Self { previous, marker })
+    }
+}
+impl Drop for HiddenCursor {
+    fn drop(&mut self) {
+        if let Err(e) = set_invisible(self.previous) {
+            eprintln!("Could not restore the Omarchy cursor: {e}");
+            return;
+        }
+        if let Some(m) = &self.marker {
+            let _ = std::fs::remove_file(m);
+        }
+    }
+}
+fn set_invisible(hidden: bool) -> Result<()> {
+    hypr(&[
+        "eval",
+        &format!("hl.config({{ cursor = {{ invisible = {hidden} }} }})"),
+    ])
+    .map(drop)
+}
+
 fn hypr(args: &[&str]) -> Result<String> {
     let output = Command::new("hyprctl")
         .args(args)
@@ -106,7 +159,8 @@ fn hypr(args: &[&str]) -> Result<String> {
         .context("running hyprctl")?;
     let reply = String::from_utf8(output.stdout)?;
     ensure!(
-        output.status.success() && (args[0] == "monitors" || reply.trim() == "ok"),
+        output.status.success()
+            && (matches!(args[0], "monitors" | "getoption") || reply.trim() == "ok"),
         "hyprctl: {reply}"
     );
     Ok(reply)

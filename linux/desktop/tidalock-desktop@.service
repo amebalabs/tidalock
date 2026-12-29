@@ -11,4 +11,5 @@ ExecStart=%h/.local/lib/tidalock/tidalockctl run %i
 ExecStopPost=%h/.local/lib/tidalock/tidalockctl ended %i
 Restart=on-failure
 RestartSec=3s
+RestartPreventExitStatus=3
 TimeoutStopSec=5s
