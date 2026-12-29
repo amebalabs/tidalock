@@ -30,27 +30,29 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
 
   func installMenu() {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    item.button?.image = NSImage(
-      systemSymbolName: "rectangle.on.rectangle", accessibilityDescription: "Tidalock")
-    item.button?.toolTip = "Tidalock"
     let menu = NSMenu()
     menu.delegate = self
     item.menu = menu
     statusItem = item
+    updateStatusButton()
   }
   func updateStatusButton() {
     guard let button = statusItem?.button else { return }
-    let title: String
-    let label: String
-    if case .sending = microphone.status {
-      title = "  Mic On"
-      label = "Tidalock · Sending microphone to \(request?.info.name ?? "remote Mac")"
-    } else {
-      title = active?.reverseControl != nil && viewer != nil ? "  Omarchy" : host != nil ? "  Sharing" : ""
-      label = host != nil ? "Tidalock · Sharing screen" : "Tidalock"
-    }
-    guard button.title != title || button.toolTip != label else { return }
-    button.title = title
+    var state = StatusIcon.State()
+    // Viewing works without permission to share this Mac.
+    state.attention = blocked || (configuring && idle)
+    if case .sending = microphone.status { state.microphone = true }
+    state.sharing = host != nil
+    state.keyboardReleased = viewer?.surface.keyboardReleased == true
+    state.viewer = viewer.map { $0.surface.canControl }
+    state.connecting = waiting || reconnectWindow != nil
+    state.paused = recovery.paused
+    let icon = StatusIcon(state)
+    let label = icon.label(request?.info.name)
+    // Every state has its own label.
+    guard button.toolTip != label else { return }
+    button.image = NSImage(systemSymbolName: icon.symbol, accessibilityDescription: label)
+    button.appearsDisabled = icon == .connecting
     button.toolTip = label
     button.setAccessibilityLabel(label)
   }

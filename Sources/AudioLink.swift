@@ -47,6 +47,7 @@ final class AudioLink {
     case message(String), sending(String), receiving
   }
   private(set) var status: Status?
+  private var playbackFailed = false
 
   // An outgoing connect can finish after the user has stopped sharing.
   private final class Connection {
@@ -89,6 +90,7 @@ final class AudioLink {
     connection?.stop()
     connection = nil
     status = nil
+    playbackFailed = false
     retryAfter = 0
   }
 
@@ -148,23 +150,26 @@ final class AudioLink {
     let mute = UserDefaults.standard.bool(forKey: Self.mute)
     let attempt = Connection()
     connection = attempt
-    status = .message(mic ? "Connecting microphone…" : "Connecting audio…")
+    // A failing output can take seconds per attempt. Keep the reason visible.
+    if !playbackFailed { status = .message(mic ? "Connecting microphone…" : "Connecting audio…") }
     worker.async {
       var unsupportedRate = false
+      var playbackFailed = false
       defer {
         attempt.stop()
-        DispatchQueue.main.async { [unsupportedRate] in
+        DispatchQueue.main.async { [unsupportedRate, playbackFailed] in
           guard self.connection === attempt else { return }
           self.restoreInput()
           self.connection = nil
+          self.playbackFailed = playbackFailed
           if unsupportedRate { self.listener = nil }
           self.retryAfter = ProcessInfo.processInfo.systemUptime + (unsupportedRate ? 15 : 1)
           if mic {
             self.status = .message("Microphone interrupted · Retrying…")
             return
           }
-          self.status = .message(unsupportedRate
-            ? Fault.unsupportedAudioRate.rawValue : "Audio interrupted · Retrying…")
+          self.status = .message(unsupportedRate ? Fault.unsupportedAudioRate.rawValue
+            : playbackFailed ? Fault.playbackUnavailable.rawValue : "Audio interrupted · Retrying…")
         }
       }
       do {
@@ -206,6 +211,7 @@ final class AudioLink {
         }
       } catch {
         unsupportedRate = (error as? Fault) == .unsupportedAudioRate
+        playbackFailed = (error as? Fault) == .playbackUnavailable
         Logger().info("Audio channel stopped: \(error.localizedDescription, privacy: .public)")
       }
     }
@@ -256,7 +262,11 @@ final class AudioLink {
 
   private static func receive(_ link: Session, ready: (PCMFormat) -> Void) throws {
     let format = try PCMFormat(header: link.receive(limit: 8, allowIdle: false))
-    let playback = try AudioPlayback(format)
+    let playback: AudioPlayback
+    do { playback = try AudioPlayback(format) } catch {
+      Logger().error("Audio playback failed to start: \(error.localizedDescription, privacy: .public)")
+      throw Fault.playbackUnavailable
+    }
     try link.wire.readTimeout(milliseconds: 2000)
     try link.send(Session.decoded)
     ready(format)
