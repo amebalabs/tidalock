@@ -203,11 +203,12 @@ final class KeyboardPane: SettingsPane {
     divider.boxType = .separator
     content.addArrangedSubview(divider)
     divider.widthAnchor.constraint(equalToConstant: Self.contentWidth).isActive = true
-    for item in [passthrough, karabiner, omarchyNote, access] { content.addArrangedSubview(item) }
+    for item in [passthrough, karabiner, omarchyNote] { content.addArrangedSubview(item) }
     for (_, button) in scrolling {
       bind(button, #selector(toggleScrolling(_:)))
       content.addArrangedSubview(button)
     }
+    content.addArrangedSubview(access)
   }
 
   override func refresh() {

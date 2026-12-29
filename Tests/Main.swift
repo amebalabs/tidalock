@@ -89,7 +89,7 @@ func inputs() throws {
   let suite = "tidalock.scroll.tests.\(UUID().uuidString)"
   let defaults = UserDefaults(suiteName: suite)!
   defer { defaults.removePersistentDomain(forName: suite) }
-  func applies(_ precise: Bool) -> Bool { ScrollReversal.applies(precise: precise, in: defaults) }
+  func applies(_ gesture: Bool) -> Bool { ScrollReversal.applies(gesture: gesture, in: defaults) }
   precondition(!applies(true) && !applies(false))
   defaults.set(true, forKey: ScrollReversal.wheel.rawValue)
   precondition(!applies(true) && applies(false))

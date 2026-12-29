@@ -19,7 +19,11 @@ final class Surface: NSView {
   var keyboardReleased = false {
     didSet { if keyboardReleased != oldValue { updateReleaseNotice() } }
   }
+  // Escape is still down after the chord. Its repeats and key-up stay local.
+  private var releaseKeyHeld = false
   private var releaseNotice: CATextLayer?
+  private static let releaseText = "Keyboard released to this Mac · Click or press ⌃⌥Esc to resume"
+  private static let releaseFont = NSFont.systemFont(ofSize: 13, weight: .medium)
   private var keyboardRoute: Input.KeyboardRoute {
     if session.reverseControl == nil { return .mac }
     return passthrough ? .passthrough(karabiner: karabiner.active) : .omarchy
@@ -79,9 +83,9 @@ final class Surface: NSView {
     releaseNotice = nil
     guard keyboardReleased, let presenter else { return }
     let notice = CATextLayer()
-    notice.string = "Keyboard released to this Mac · Click or press ⌃⌥Esc to resume"
-    notice.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-    notice.fontSize = 13
+    notice.string = Self.releaseText
+    notice.font = Self.releaseFont
+    notice.fontSize = Self.releaseFont.pointSize
     notice.alignmentMode = .center
     notice.foregroundColor = NSColor.white.cgColor
     notice.backgroundColor = NSColor.black.withAlphaComponent(0.75).cgColor
@@ -96,7 +100,7 @@ final class Surface: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     releaseNotice.contentsScale = window?.backingScaleFactor ?? 2
-    let size = releaseNotice.preferredFrameSize()
+    let size = (Self.releaseText as NSString).size(withAttributes: [.font: Self.releaseFont])
     let width = min(bounds.width, ceil(size.width) + 24)
     releaseNotice.frame = CGRect(
       x: (bounds.width - width) / 2, y: 24, width: width, height: ceil(size.height) + 4)
@@ -191,7 +195,12 @@ final class Surface: NSView {
       if passthrough || keyboardReleased, window.isKeyWindow,
         e.window == window || e.windowNumber <= 0
       {
+        if releaseKeyHeld && e.type != .flagsChanged && e.keyCode == 53 {
+          if e.type == .keyUp || !e.isARepeat { releaseKeyHeld = false }
+          if e.type == .keyUp || e.isARepeat { return nil }
+        }
         if Input.togglesRelease(e) {
+          releaseKeyHeld = true
           if !e.isARepeat { (window.delegate as? Viewer)?.toggleKeyboardRelease() }
           return nil
         }
@@ -214,6 +223,11 @@ final class Surface: NSView {
       .rightMouseUp, .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged,
       .scrollWheel:
       guard e.window == window else { return e }
+      // Include the title bar and the bars around the image.
+      if keyboardReleased && [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(e.type) {
+        keyboardReleased = false
+        (window.delegate as? Viewer)?.updateShortcuts()
+      }
       let p = convert(e.locationInWindow, from: nil)
       guard imageRect.width > 0, imageRect.height > 0 else { return e }
       let scrolling = e.type == .scrollWheel
@@ -224,7 +238,7 @@ final class Surface: NSView {
       m.button = UInt32(clamping: button)
       if scrolling {
         m.readScroll(e, reversed: session.reverseControl != nil && ScrollReversal.applies(
-          precise: e.hasPreciseScrollingDeltas, in: .standard))
+          gesture: !e.phase.isEmpty || !e.momentumPhase.isEmpty, in: .standard))
       } else {
         m.dx = e.deltaX
         m.dy = e.deltaY
@@ -232,7 +246,6 @@ final class Surface: NSView {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
           window.makeKeyAndOrderFront(nil)
           window.makeFirstResponder(self)
-          keyboardReleased = false
           (window.delegate as? Viewer)?.updateShortcuts()
           buttons.insert(button)
           m.kind = .down

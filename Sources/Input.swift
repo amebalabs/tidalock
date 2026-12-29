@@ -17,9 +17,10 @@ enum ScrollReversal: String, CaseIterable {
   case wheel = "omarchyReverseWheel"
   case trackpad = "omarchyReverseTrackpad"
 
-  // Trackpads and Magic Mouse report precise deltas, including momentum.
-  static func applies(precise: Bool, in defaults: UserDefaults) -> Bool {
-    defaults.bool(forKey: (precise ? Self.trackpad : .wheel).rawValue)
+  // Trackpads and Magic Mouse scroll in gesture phases. Precise deltas alone
+  // don't identify them because smooth-scrolling mice report those too.
+  static func applies(gesture: Bool, in defaults: UserDefaults) -> Bool {
+    defaults.bool(forKey: (gesture ? Self.trackpad : .wheel).rawValue)
   }
 }
 

@@ -194,7 +194,7 @@ This needs v0.2.0 or later on both computers. See [display limits and testing](l
 
 ### Change the scroll direction in Omarchy
 
-Scrolling in the viewer follows the Mac’s **Natural scrolling** setting, not the one in Omarchy. If it feels backwards, open **Settings… → Keyboard & Gestures** and reverse the mouse wheel, or the trackpad and Magic Mouse. This only affects Omarchy.
+Scrolling in the viewer follows the Mac’s **Natural scrolling** setting, not the one in Omarchy. If it feels backwards, open **Settings… → Keyboard & Gestures** and reverse the mouse wheel, or the trackpad and Magic Mouse. This only affects Omarchy and needs v0.8.0 or later on the Mac.
 
 ### Use Omarchy keyboard shortcuts from the Mac
 
@@ -202,7 +202,7 @@ Choose **Control Omarchy**, then turn on **Keyboard Passthrough to Omarchy** in 
 
 To get your Mac shortcuts back, press **⌃⌥Esc**. Passthrough stays on, but the keyboard belongs to your Mac until you come back, so you can use shortcuts such as ⌃← and ⌃→ to switch Spaces. Click the viewer, return to it from another app, or press ⌃⌥Esc again to resume.
 
-This needs v0.3.0 or later on both computers.
+Passthrough needs v0.3.0 or later on both computers. ⌃⌥Esc needs v0.8.0 or later on the Mac.
 
 <details>
 <summary>If you use Karabiner-Elements</summary>
