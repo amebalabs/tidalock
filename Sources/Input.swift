@@ -11,6 +11,18 @@ extension UserDefaults {
   }
 }
 
+// macOS applies one Natural Scrolling setting to every device before the viewer
+// sees an event, while Hyprland has one for mice and one for touchpads.
+enum ScrollReversal: String, CaseIterable {
+  case wheel = "omarchyReverseWheel"
+  case trackpad = "omarchyReverseTrackpad"
+
+  // Trackpads and Magic Mouse report precise deltas, including momentum.
+  static func applies(precise: Bool, in defaults: UserDefaults) -> Bool {
+    defaults.bool(forKey: (precise ? Self.trackpad : .wheel).rawValue)
+  }
+}
+
 // Never deserialize an opaque event from another process. Rebuild the small set
 // of supported event types with the receiving Mac's own routing information.
 struct Input: Codable {
@@ -78,9 +90,9 @@ struct Input: Codable {
     return input.valid ? input : nil
   }
 
-  mutating func readScroll(_ event: NSEvent) {
+  mutating func readScroll(_ event: NSEvent, reversed: Bool = false) {
     kind = .scroll
-    let scale = event.hasPreciseScrollingDeltas ? 1.0 : 12.0
+    let scale = (event.hasPreciseScrollingDeltas ? 1.0 : 12.0) * (reversed ? -1 : 1)
     dx = event.scrollingDeltaX * scale
     dy = event.scrollingDeltaY * scale
     // Core Graphics and AppKit use different raw phase values. Round-trip

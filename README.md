@@ -192,6 +192,10 @@ Your windows and workspaces stay put when you disconnect. If you plug in a monit
 
 This needs v0.2.0 or later on both computers. See [display limits and testing](linux/README.md#headless-omarchy) for the technical requirements.
 
+### Change the scroll direction in Omarchy
+
+Scrolling in the viewer follows the Mac’s **Natural scrolling** setting, not the one in Omarchy. If it feels backwards, open **Settings… → Keyboard & Gestures** and reverse the mouse wheel, or the trackpad and Magic Mouse. This only affects Omarchy.
+
 ### Use Omarchy keyboard shortcuts from the Mac
 
 Choose **Control Omarchy**, then turn on **Keyboard Passthrough to Omarchy** in Tidalock’s menu or in **Settings… → Keyboard & Gestures**. While the viewer has focus, keys like ⌘W, ⌘Q and ⌃⌘F go to Omarchy. Allow Accessibility to send macOS system shortcuts too. macOS still keeps a few shortcuts and media keys.

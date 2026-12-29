@@ -223,7 +223,8 @@ final class Surface: NSView {
       m.y = min(1, max(0, 1 - (p.y - imageRect.minY) / imageRect.height))
       m.button = UInt32(clamping: button)
       if scrolling {
-        m.readScroll(e)
+        m.readScroll(e, reversed: session.reverseControl != nil && ScrollReversal.applies(
+          precise: e.hasPreciseScrollingDeltas, in: .standard))
       } else {
         m.dx = e.deltaX
         m.dy = e.deltaY
