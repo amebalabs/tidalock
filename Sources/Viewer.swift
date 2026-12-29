@@ -200,8 +200,10 @@ final class Surface: NSView {
           if e.type == .keyUp || e.isARepeat { return nil }
         }
         if Input.togglesRelease(e) {
-          releaseKeyHeld = true
-          if !e.isARepeat { (window.delegate as? Viewer)?.toggleKeyboardRelease() }
+          if !e.isARepeat {
+            releaseKeyHeld = true
+            (window.delegate as? Viewer)?.toggleKeyboardRelease()
+          }
           return nil
         }
         // Keep Mac menu shortcuts, but don't beep for keys nothing handles.
