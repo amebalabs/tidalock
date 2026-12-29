@@ -1,3 +1,21 @@
+## v0.9.0
+
+Hear Omarchy on your Mac and use your Mac’s microphone there, over the same cable.
+
+### Sound and microphone with Omarchy
+
+- Turn on **Play Remote Audio** to hear Omarchy on your Mac while you view or control it.
+- Turn on **Send Microphone** to use your Mac’s microphone in Omarchy apps. It appears there as **Tidalock Microphone**, with no driver to install, and needs **Control Omarchy**.
+- Omarchy returns to its previous input when the microphone stops, and keeps your choice if you pick a different one.
+- Find both under **Settings… → Audio** on the Mac, or use the new buttons in the viewer’s title bar. They are off until you turn them on.
+
+Use headphones for calls so the microphone doesn’t pick up Omarchy’s sound.
+
+### Upgrade
+
+Install v0.9.0 on both computers. On Omarchy, extract the [v0.9.0 source archive](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.9.0.tar.gz) and run `./linux/desktop/install.sh` from its root. Existing pairings keep working.
+
+
 ## v0.8.1
 
 Fixes disconnects, pairing recovery and a duplicate cursor when you use Omarchy from a Mac.
