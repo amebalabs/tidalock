@@ -40,7 +40,7 @@ Prefer to do it by hand? [Download Tidalock.zip](https://github.com/amebalabs/ti
 
 ### On Omarchy
 
-Install Rust stable, pkgconf, OpenSSL and the SDL2 compatibility libraries. Then download and extract the [v0.9.1 source](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.9.1.tar.gz) and run this from its folder:
+Install Rust stable, pkgconf, OpenSSL and the SDL2 compatibility libraries. Then download and extract the [v0.10.0 source](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.10.0.tar.gz) and run this from its folder:
 
 ```sh
 ./linux/desktop/install.sh
@@ -238,7 +238,7 @@ Good to know:
 
 ## Share the clipboard and files
 
-Both are off until you turn them on in **Settings… → Clipboard & Files**. With two Macs, turn them on in both. With Omarchy, the setting on the Mac covers both computers. They need v0.10.0 (now in [beta](https://github.com/amebalabs/tidalock/releases)) or later on both computers and don’t work in view-only sessions.
+Both are off until you turn them on in **Settings… → Clipboard & Files**. With two Macs, turn them on in both. With Omarchy, the setting on the Mac covers both computers. They need v0.10.0 or later on both computers and don’t work in view-only sessions.
 
 ### Copy and paste text
 
