@@ -40,7 +40,7 @@ Prefer to do it by hand? [Download Tidalock.zip](https://github.com/amebalabs/ti
 
 ### On Omarchy
 
-Install Rust stable, pkgconf, OpenSSL and the SDL2 compatibility libraries. Then download and extract the [v0.9.1 source](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.9.1.tar.gz) and run this from its folder:
+Install Rust stable, pkgconf, OpenSSL and the SDL2 compatibility libraries. Then download and extract the [v0.10.0 source](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.10.0.tar.gz) and run this from its folder:
 
 ```sh
 ./linux/desktop/install.sh
@@ -238,7 +238,7 @@ Good to know:
 
 ## Share the clipboard and files
 
-Both are off until you turn them on in **Settings… → Clipboard & Files**. With two Macs, turn them on in both. With Omarchy, the setting on the Mac covers both computers. They need v0.10.0 (now in [beta](https://github.com/amebalabs/tidalock/releases)) or later on both computers and don’t work in view-only sessions.
+Both are off until you turn them on in **Settings… → Clipboard & Files**. With two Macs, turn them on in both. With Omarchy, the setting on the Mac covers both computers. They need v0.10.0 or later on both computers and don’t work in view-only sessions.
 
 ### Copy and paste text
 
@@ -253,7 +253,7 @@ Text that a password manager marks as private isn’t sent. Not every app marks 
 Turn on **Transfer Files**, then:
 
 - **From the computer you’re sitting at:** drop files or folders on the remote desktop.
-- **From either Mac:** choose **Send Files…** from the Tidalock menu.
+- **From either Mac:** right-click files or folders in Finder and choose **Send with Tidalock**, or choose **Send Files…** from the Tidalock menu. Finder may put it under **Services** or **Quick Actions**.
 - **From Omarchy:** run `tidalock --send FILE...` in a terminal.
 
 They arrive in the other computer’s **Downloads** folder, wherever you drop them. Nothing is replaced: a second `photo.jpg` becomes `photo 2.jpg`. A file only appears once all of it has arrived. If the connection drops, send it again, because transfers don’t resume.

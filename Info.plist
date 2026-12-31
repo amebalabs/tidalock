@@ -4,7 +4,7 @@
 <key>CFBundleDisplayName</key><string>Tidalock</string>
 <key>CFBundleExecutable</key><string>Tidalock</string>
 <key>CFBundleIdentifier</key><string>com.melonamin.tidalock</string>
-<key>CFBundleShortVersionString</key><string>0.10.0-beta.1</string>
+<key>CFBundleShortVersionString</key><string>0.10.0</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>App</string>
@@ -15,4 +15,11 @@
 <key>NSDownloadsFolderUsageDescription</key><string>Save files sent from the paired computer.</string>
 <key>NSAudioCaptureUsageDescription</key><string>Share system audio with the paired Mac during an active display session.</string>
 <key>NSMicrophoneUsageDescription</key><string>Send the selected microphone to your paired Mac while sharing a display.</string>
+<key>NSServices</key><array><dict>
+<key>NSMenuItem</key><dict><key>default</key><string>Send with Tidalock</string></dict>
+<key>NSMessage</key><string>sendFromFinder</string>
+<key>NSPortName</key><string>Tidalock</string>
+<key>NSSendFileTypes</key><array><string>public.item</string></array>
+<key>NSRequiredContext</key><dict/>
+</dict></array>
 </dict></plist>

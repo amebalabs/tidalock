@@ -183,6 +183,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       stack.widthAnchor.constraint(equalToConstant: 402),
     ])
     installMenu()
+    NSApp.servicesProvider = self
     restorePairing()
     if pairing != nil {
       hiddenViewer = relaunch?.hidden ?? false
