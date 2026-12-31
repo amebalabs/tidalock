@@ -253,7 +253,7 @@ Text that a password manager marks as private isn’t sent. Not every app marks 
 Turn on **Transfer Files**, then:
 
 - **From the computer you’re sitting at:** drop files or folders on the remote desktop.
-- **From either Mac:** choose **Send Files…** from the Tidalock menu.
+- **From either Mac:** right-click files or folders in Finder and choose **Send with Tidalock**, or choose **Send Files…** from the Tidalock menu. Finder may put it under **Services** or **Quick Actions**.
 - **From Omarchy:** run `tidalock --send FILE...` in a terminal.
 
 They arrive in the other computer’s **Downloads** folder, wherever you drop them. Nothing is replaced: a second `photo.jpg` becomes `photo 2.jpg`. A file only appears once all of it has arrived. If the connection drops, send it again, because transfers don’t resume.

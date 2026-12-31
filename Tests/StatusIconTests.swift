@@ -8,12 +8,14 @@ func testStatusIcon() {
   }
   // Clear the winning state each time to reach the next one down.
   var state = StatusIcon.State(
-    attention: true, microphone: true, sharing: true, keyboardReleased: true, viewer: true,
+    attention: true, microphone: true, transferring: true, sharing: true, keyboardReleased: true, viewer: true,
     connecting: true, paused: true)
   precondition(StatusIcon(state) == .attention)
   state.attention = false
   precondition(StatusIcon(state) == .microphone)
   state.microphone = false
+  precondition(StatusIcon(state) == .transferring)
+  state.transferring = false
   precondition(StatusIcon(state) == .sharing)
   state.sharing = false
   precondition(StatusIcon(state) == .keyboardReleased)

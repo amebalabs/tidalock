@@ -200,6 +200,8 @@ final class FilesLink: ShareLink {
       }
     case .failed(let reason, let sending):
       show((sending ? "Couldn’t send files. " : "Couldn’t receive files. ") + reason)
+      // Without a viewer in front, nothing else would say that a send failed.
+      if sending, !NSApp.isActive { Controller.shared.sendFailed(reason) }
     case .cancelled: show("Transfer cancelled")
     }
   }
@@ -211,13 +213,12 @@ final class FilesLink: ShareLink {
   }
   func cancel() { transfer?.cancel() }
 
-  func explainDrop() {
-    if !enabled {
-      show("Turn on Transfer Files in Settings to send files")
-    } else if case .message(let text) = status {
-      show("Can’t send files yet. " + text)
-    }
+  var problem: String {
+    if !enabled { return "Turn on Transfer Files in Settings → Clipboard & Files." }
+    if case .message(let text) = status { return text }
+    return "Connect to the other computer first."
   }
+  func explainDrop() { show("Can’t send files yet. " + problem) }
 }
 
 extension Controller {
@@ -252,6 +253,27 @@ extension Controller {
       if !files.send(panel.urls) { files.explainDrop() }
     }
   }
+  // Finder's "Send with Tidalock", declared under NSServices in Info.plist.
+  @objc func sendFromFinder(
+    _ pasteboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>
+  ) {
+    let urls = pasteboard.readObjects(
+      forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    guard !urls.isEmpty, !files.send(urls) else { return }
+    // Let Finder finish its request before showing an alert.
+    DispatchQueue.main.async { self.sendFailed(self.files.problem) }
+  }
+
+  func sendFailed(_ reason: String) {
+    DockIcon.activate(NSApp)
+    let alert = NSAlert()
+    alert.messageText = "Couldn’t send files"
+    alert.informativeText = reason
+    alert.addButton(withTitle: "OK")
+    alert.addButton(withTitle: "Settings…")
+    if alert.runModal() == .alertSecondButtonReturn { showSharingPanel() }
+  }
+
   @objc func cancelTransfer() { files.cancel() }
   @objc func showReceivedFiles() {
     NSWorkspace.shared.activateFileViewerSelecting(files.received)

@@ -42,6 +42,7 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
     // Viewing works without permission to share this Mac.
     state.attention = blocked || (configuring && idle)
     if case .sending = microphone.status { state.microphone = true }
+    state.transferring = files.busy
     state.sharing = host != nil
     state.keyboardReleased = viewer?.surface.keyboardReleased == true
     state.viewer = viewer.map { $0.surface.canControl }
