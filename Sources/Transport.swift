@@ -159,6 +159,11 @@ final class Wire {
     guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, socklen_t(MemoryLayout.size(ofValue: t))) == 0
     else { throw Fault.unavailable }
   }
+  func writeTimeout(seconds: Int) throws {
+    var t = timeval(tv_sec: seconds, tv_usec: 0)
+    guard setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &t, socklen_t(MemoryLayout.size(ofValue: t))) == 0
+    else { throw Fault.unavailable }
+  }
   func send(_ data: Data) throws {
     try data.withUnsafeBytes { bytes in
       var i = 0
@@ -188,10 +193,45 @@ final class Wire {
   }
 }
 
-enum AudioChannel: String {
+// Optional channels opened beside a display session. The Mac being connected
+// to listens on a port only while its option is on.
+enum SideChannel: String {
   case system = "DSA1"
   case microphone = "DSI1"
-  var port: UInt16 { self == .system ? 49381 : 49382 }
+  case clipboard = "DSC1"
+  case files = "DSF1"
+  var port: UInt16 {
+    switch self {
+    case .system: return 49381
+    case .microphone: return 49382
+    case .clipboard: return 49383
+    case .files: return 49384
+    }
+  }
+}
+
+// An outgoing connect can finish after the user has stopped sharing.
+final class Connection {
+  private let lock = NSLock()
+  private var wire: Wire?
+  private var cancelled = false
+  func attach(_ wire: Wire) throws {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !cancelled else { throw Fault.closed }
+    self.wire = wire
+  }
+  func checkActive() throws {
+    lock.lock()
+    defer { lock.unlock() }
+    if cancelled { throw Fault.closed }
+  }
+  func stop() {
+    lock.lock()
+    defer { lock.unlock() }
+    cancelled = true
+    wire?.stop()
+  }
 }
 
 // One ordered writer and one reader. Separate keys and counters for each direction.
@@ -208,8 +248,8 @@ final class Session {
   private(set) var reverseControl: Bool?
   init(
     _ wire: Wire, identity: Curve25519.KeyAgreement.PrivateKey, peer: Data, host: Bool,
-    offerRate: Int? = nil, offer4K: Bool = false, menu: Bool = false, audioFor video: Session? = nil,
-    channel: AudioChannel = .system
+    offerRate: Int? = nil, offer4K: Bool = false, menu: Bool = false, boundTo video: Session? = nil,
+    channel: SideChannel = .system
   ) throws {
     self.wire = wire
     // One relative kernel timeout covers authentication and partial reads,

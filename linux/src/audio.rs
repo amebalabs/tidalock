@@ -21,18 +21,18 @@ const NODE: &str = "tidalock_microphone";
 
 pub fn start(peer: Peer, control: bool) {
     let mic = peer.clone();
-    thread::spawn(move || run("Sound", || send_sound(peer.audio(b"DSA1", 49381)?, capture)));
+    thread::spawn(move || run("Sound", || send_sound(peer.open(b"DSA1", 49381)?, capture)));
     // A microphone is input, so view-only sharing never accepts one.
     if control {
         thread::spawn(move || {
             run("Microphone", || {
-                receive_microphone(mic.audio(b"DSI1", 49382)?, virtual_microphone)
+                receive_microphone(mic.open(b"DSI1", 49382)?, virtual_microphone)
             })
         });
     }
 }
 
-fn run(name: &str, channel: impl Fn() -> Result<()>) {
+pub fn run(name: &str, channel: impl Fn() -> Result<()>) {
     let mut last = String::new();
     loop {
         if let Err(e) = channel() {

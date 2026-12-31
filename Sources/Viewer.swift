@@ -4,6 +4,49 @@ import Metal
 import OSLog
 import QuartzCore
 
+// The window title is hidden in full screen, so show some states over the video.
+private final class Notice {
+  private static let font = NSFont.systemFont(ofSize: 13, weight: .medium)
+  private let layer = CATextLayer()
+  private let offset: CGFloat
+  private(set) var text: String?
+
+  init(offset: CGFloat) {
+    self.offset = offset
+    layer.font = Self.font
+    layer.fontSize = Self.font.pointSize
+    layer.alignmentMode = .center
+    layer.truncationMode = .middle
+    layer.foregroundColor = NSColor.white.cgColor
+    layer.backgroundColor = NSColor.black.withAlphaComponent(0.75).cgColor
+    layer.cornerRadius = 6
+  }
+
+  func show(_ text: String?, in view: NSView, over parent: CALayer?) {
+    guard self.text != text else { return }
+    self.text = text
+    guard text != nil, let parent else {
+      layer.removeFromSuperlayer()
+      return
+    }
+    if layer.superlayer !== parent { parent.addSublayer(layer) }
+    layout(in: view)
+  }
+
+  func layout(in view: NSView) {
+    guard let text else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.string = text
+    layer.contentsScale = view.window?.backingScaleFactor ?? 2
+    let size = (text as NSString).size(withAttributes: [.font: Self.font])
+    let width = min(view.bounds.width, ceil(size.width) + 24)
+    layer.frame = CGRect(
+      x: (view.bounds.width - width) / 2, y: offset, width: width, height: ceil(size.height) + 4)
+    CATransaction.commit()
+  }
+}
+
 final class Surface: NSView {
   var presenter: Presenter?
   var session: Session!
@@ -17,13 +60,16 @@ final class Surface: NSView {
   // The user asked for Mac shortcuts back. Lasts until they return to the
   // viewer, and never changes the saved passthrough preference.
   var keyboardReleased = false {
-    didSet { if keyboardReleased != oldValue { updateReleaseNotice() } }
+    didSet {
+      releaseNotice.show(
+        keyboardReleased ? "Keyboard released to this Mac · Click or press ⌃⌥Esc to resume" : nil,
+        in: self, over: presenter?.layer)
+    }
   }
   // Escape is still down after the chord. Its repeats and key-up stay local.
   private var releaseKeyHeld = false
-  private var releaseNotice: CATextLayer?
-  private static let releaseText = "Keyboard released to this Mac · Click or press ⌃⌥Esc to resume"
-  private static let releaseFont = NSFont.systemFont(ofSize: 13, weight: .medium)
+  private let releaseNotice = Notice(offset: 24)
+  private let transferNotice = Notice(offset: 52)
   private var keyboardRoute: Input.KeyboardRoute {
     if session.reverseControl == nil { return .mac }
     return passthrough ? .passthrough(karabiner: karabiner.active) : .omarchy
@@ -52,6 +98,25 @@ final class Surface: NSView {
     self.presenter = presenter
     wantsLayer = true
     layer = presenter.layer
+    registerForDraggedTypes([.fileURL])
+  }
+
+  func showTransfer(_ text: String?) {
+    transferNotice.show(text, in: self, over: presenter?.layer)
+  }
+
+  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    let files = Controller.shared.files
+    guard files.ready else {
+      files.explainDrop()
+      return []
+    }
+    return sender.draggingSourceOperationMask.contains(.copy) ? .copy : []
+  }
+  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    let urls = sender.draggingPasteboard.readObjects(
+      forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    return Controller.shared.files.send(urls)
   }
 
   override func layout() {
@@ -68,43 +133,14 @@ final class Surface: NSView {
     let w = CGFloat(extent.w) * scale
     let h = CGFloat(extent.h) * scale
     imageRect = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
-    layoutReleaseNotice()
+    releaseNotice.layout(in: self)
+    transferNotice.layout(in: self)
     if size != lastSize {
       Logger().notice(
         "Viewer backing \(Int(size.width), privacy:.public) × \(Int(size.height), privacy:.public)")
       lastSize = size
     }
     updateViewport()
-  }
-
-  // The window title is hidden in full screen, so show the state over the video.
-  private func updateReleaseNotice() {
-    releaseNotice?.removeFromSuperlayer()
-    releaseNotice = nil
-    guard keyboardReleased, let presenter else { return }
-    let notice = CATextLayer()
-    notice.string = Self.releaseText
-    notice.font = Self.releaseFont
-    notice.fontSize = Self.releaseFont.pointSize
-    notice.alignmentMode = .center
-    notice.foregroundColor = NSColor.white.cgColor
-    notice.backgroundColor = NSColor.black.withAlphaComponent(0.75).cgColor
-    notice.cornerRadius = 6
-    presenter.layer.addSublayer(notice)
-    releaseNotice = notice
-    layoutReleaseNotice()
-  }
-
-  private func layoutReleaseNotice() {
-    guard let releaseNotice else { return }
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    releaseNotice.contentsScale = window?.backingScaleFactor ?? 2
-    let size = (Self.releaseText as NSString).size(withAttributes: [.font: Self.releaseFont])
-    let width = min(bounds.width, ceil(size.width) + 24)
-    releaseNotice.frame = CGRect(
-      x: (bounds.width - width) / 2, y: 24, width: width, height: ceil(size.height) + 4)
-    CATransaction.commit()
   }
 
   // AppKit can bring a window back without changing its size. Re-publish
@@ -367,6 +403,8 @@ final class Viewer: NSObject, NSWindowDelegate {
     mic.isHidden = !surface.canControl && surface.session?.reverseControl != nil
     updateAudioButtons(app)
   }
+
+  func updateTransferNotice(_ text: String?) { surface.showTransfer(text) }
 
   func updateAudioButtons(_ app: Controller) {
     guard let button = microphoneButton else { return }

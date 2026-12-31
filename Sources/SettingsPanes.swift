@@ -13,11 +13,13 @@ extension Controller {
   @objc func showSettings() { openSettings(nil) }
   @objc func showScalePanel() { openSettings(.display) }
   @objc func showAudioPanel() { openSettings(.audio) }
+  @objc func showSharingPanel() { openSettings(.sharing) }
 
   private func openSettings(_ tab: SettingsTab?) {
     if settings == nil {
       settings = SettingsWindow([
         GeneralPane(self), DisplayPane(scalePanel), AudioPane(self), KeyboardPane(self),
+        SharingPane(self),
       ])
     }
     // While sharing, the person changing settings may only see the shared display.

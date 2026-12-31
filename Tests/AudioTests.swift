@@ -132,7 +132,7 @@ func audioTests() throws {
     do {
       let video = try Session(a, identity: host, peer: viewer.publicKey.rawRepresentation, host: true)
       let audio = try Session(c, identity: host, peer: viewer.publicKey.rawRepresentation,
-                              host: true, audioFor: video)
+                              host: true, boundTo: video)
       try audio.send(format.header)
       for _ in 0..<200 {
         try audio.send(original)
@@ -145,7 +145,7 @@ func audioTests() throws {
   }
   let video = try Session(b, identity: viewer, peer: host.publicKey.rawRepresentation, host: false)
   let audio = try Session(d, identity: viewer, peer: host.publicKey.rawRepresentation,
-                          host: false, audioFor: video)
+                          host: false, boundTo: video)
   let decoded = try PCMFormat(header: audio.receive(limit: 8))
   precondition(decoded.rate == format.rate)
   for _ in 0..<200 {
@@ -167,14 +167,14 @@ func audioTests() throws {
       let other = try Session(e, identity: host, peer: viewer.publicKey.rawRepresentation, host: true)
       rejects {
         _ = try Session(g, identity: host, peer: viewer.publicKey.rawRepresentation,
-                        host: true, audioFor: other)
+                        host: true, boundTo: other)
       }
     } catch { fatalError("Second display setup failed: \(error)") }
   }
   _ = try Session(f, identity: viewer, peer: host.publicKey.rawRepresentation, host: false)
   rejects {
     _ = try Session(h, identity: viewer, peer: host.publicKey.rawRepresentation,
-                    host: false, audioFor: video)
+                    host: false, boundTo: video)
   }
   precondition(done.wait(timeout: .now() + 3) == .success)
   print("PASS audio is scoped to the current display session")

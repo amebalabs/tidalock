@@ -16,6 +16,8 @@ struct Beacon: Codable, Equatable {
   var uhd: Bool? = nil
   var adaptive: Bool? = nil
   var physicalKeys: Bool? = nil
+  var clipboard: Bool? = nil
+  var files: Bool? = nil
   var valid: Bool {
     service == "DSS4" && key.count == 32 && !name.isEmpty && name.count <= 64
       && name.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) }
@@ -35,6 +37,15 @@ struct Beacon: Codable, Equatable {
   }
 }
 
+// Optional channels this Mac is ready to open. Absent fields mean off, which
+// is also how older versions announce themselves.
+struct Offers: Equatable {
+  var audio = false
+  var microphone = false
+  var clipboard = false
+  var files = false
+}
+
 struct Peer: Equatable {
   let ip: String
   let info: Beacon
@@ -50,15 +61,14 @@ final class Discovery {
   private(set) var peer: Peer?
   var available: Bool { udp != nil }
   var publishedReady: Bool?
-  private var publishedAudio = false
-  private var publishedMic = false
+  private var publishedOffers = Offers()
   func reset() {
     listener = nil
     udp = nil
     ip = ""
     peer = nil
   }
-  func poll(_ role: Role, ready: Bool, audio: Bool = false, microphone: Bool = false) throws {
+  func poll(_ role: Role, ready: Bool, offers: Offers = Offers()) throws {
     guard let local = try? bridgeAddress() else {
       reset()
       throw Fault.bridge
@@ -85,13 +95,14 @@ final class Discovery {
       ip = local
     }
     guard let udp else { return }
-    if publishedReady != ready || publishedAudio != audio || publishedMic != microphone {
+    if publishedReady != ready || publishedOffers != offers {
       var beacon = Beacon.local(identity.publicKey.rawRepresentation, role: role, ready: ready)
-      beacon.audio = audio ? true : nil
-      beacon.microphone = microphone ? true : nil
-      publishedMic = microphone
+      beacon.audio = offers.audio ? true : nil
+      beacon.microphone = offers.microphone ? true : nil
+      beacon.clipboard = offers.clipboard ? true : nil
+      beacon.files = offers.files ? true : nil
       packet = try JSONEncoder().encode(beacon)
-      publishedAudio = audio
+      publishedOffers = offers
       publishedReady = ready
       lastSent = .distantPast
     }

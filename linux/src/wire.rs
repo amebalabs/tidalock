@@ -64,6 +64,14 @@ impl Channel {
     pub fn timeout(&self, limit: Duration) -> Result<()> {
         Ok(self.socket.set_read_timeout(Some(limit))?)
     }
+    // For channels that can stay quiet indefinitely. Keepalives still detect a
+    // lost cable. A slow disk on the Mac can pause a large file for a while.
+    pub fn patient(&self) -> Result<()> {
+        self.socket.set_read_timeout(None)?;
+        Ok(self
+            .socket
+            .set_write_timeout(Some(Duration::from_secs(60)))?)
+    }
     pub fn send(&mut self, plain: &[u8]) -> Result<()> {
         let mut nonce = [0; 12];
         rand_bytes(&mut nonce)?;
@@ -226,13 +234,13 @@ pub struct Peer {
     challenges: [u8; 64],
 }
 impl Peer {
-    pub fn audio(&self, name: &[u8; 4], port: u16) -> Result<(Channel, Channel)> {
+    pub fn open(&self, name: &[u8; 4], port: u16) -> Result<(Channel, Channel)> {
         let context = [name.as_slice(), &self.challenges].concat();
         let addr = (self.ip, port).into();
         let (mut rx, mut tx, _) =
             channels(&self.device, addr, &self.identity, &self.key, &context)?;
         tx.send(b"ready")?;
-        ensure!(rx.recv(5)? == b"ready", "Mac audio handshake rejected");
+        ensure!(rx.recv(5)? == b"ready", "Mac channel handshake rejected");
         Ok((rx, tx))
     }
 }
@@ -563,7 +571,7 @@ pub mod tests {
             challenges: linux_video,
         };
         let host = std::thread::spawn(move || accept(&listener, &mac, &linux, mac_name, mac_video));
-        let linux = peer.audio(linux_name, addr.port());
+        let linux = peer.open(linux_name, addr.port());
         let host = host.join().unwrap();
         Ok((linux?, host?))
     }

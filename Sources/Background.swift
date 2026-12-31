@@ -76,6 +76,7 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
     if case .sending = microphone.status {
       add("Stop Sending Microphone", #selector(stopSendingMicrophone))
     }
+    fileItems(menu)
     if pairing != nil {
       add(recovery.paused ? "Resume" : "Pause", #selector(togglePause))
       menu.addItem(.separator())
@@ -245,7 +246,8 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
       return
     }
     for key in [AudioLink.share, AudioLink.play, AudioLink.mute, SharingPower.key,
-                Microphone.send, Microphone.receive, Microphone.selection] {
+                Microphone.send, Microphone.receive, Microphone.selection,
+                ClipboardSync.preference, FilesLink.preference] {
       UserDefaults.standard.removeObject(forKey: key)
     }
     for binding in DesktopBinding.allCases {

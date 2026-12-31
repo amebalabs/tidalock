@@ -117,10 +117,10 @@ func microphoneTests() throws {
       let video = try Session(a, identity: host, peer: viewer.publicKey.rawRepresentation, host: true)
       rejects {
         _ = try Session(e, identity: host, peer: viewer.publicKey.rawRepresentation,
-                        host: true, audioFor: video, channel: .system)
+                        host: true, boundTo: video, channel: .system)
       }
       let mic = try Session(c, identity: host, peer: viewer.publicKey.rawRepresentation,
-                            host: true, audioFor: video, channel: .microphone)
+                            host: true, boundTo: video, channel: .microphone)
       let header = try mic.receive(limit: 8)
       precondition(header == format.header)
       try mic.send(Session.decoded)
@@ -135,10 +135,10 @@ func microphoneTests() throws {
   let video = try Session(b, identity: viewer, peer: host.publicKey.rawRepresentation, host: false)
   rejects {
     _ = try Session(f, identity: viewer, peer: host.publicKey.rawRepresentation,
-                    host: false, audioFor: video, channel: .microphone)
+                    host: false, boundTo: video, channel: .microphone)
   }
   let mic = try Session(d, identity: viewer, peer: host.publicKey.rawRepresentation,
-                        host: false, audioFor: video, channel: .microphone)
+                        host: false, boundTo: video, channel: .microphone)
   var started = false
   rejects { try source.transmit(mic, start: { started = true }, ready: { _ in }) }
   precondition(started && done.wait(timeout: .now() + 3) == .success)
