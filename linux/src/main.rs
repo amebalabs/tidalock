@@ -2,13 +2,16 @@ mod audio;
 #[cfg(test)]
 mod bench;
 mod capture;
+mod clipboard;
 mod control;
 mod display;
 mod frame;
 mod input;
 mod output;
 mod reverse;
+mod share;
 mod tiles;
+mod transfer;
 mod wire;
 use output::Message;
 use std::time::Instant;
@@ -36,8 +39,11 @@ fn view(session: wire::Session, windowed: bool) -> Result<()> {
         control,
         tiled,
         extent,
+        peer,
         ..
     } = session;
+    // A view-only session can neither read nor change anything on the Mac.
+    let files = control.then(|| share::start(peer));
     let (width, height) = extent;
     let pitch = width as usize * 4;
     if env::var_os("WAYLAND_DISPLAY").is_some() && env::var_os("SDL_VIDEODRIVER").is_none() {
@@ -157,6 +163,11 @@ fn view(session: wire::Session, windowed: bool) -> Result<()> {
                     scancode: Some(sdl2::keyboard::Scancode::F11),
                     ..
                 } => {}
+                Event::DropFile { filename, .. } => {
+                    if let Some(files) = &files {
+                        files.send_and_notify(vec![filename.into()]);
+                    }
+                }
                 _ if control && ready => {
                     output.send(Message::Input(e))?;
                 }
@@ -226,6 +237,7 @@ fn run() -> Result<()> {
             anyhow::ensure!(mode == Mode::Auto, "choose one screen sharing mode");
         }
         match arg.as_str() {
+            "--send" => return share::send(args.map(PathBuf::from).collect()),
             "--menu-link" => menu = true,
             "--native" => mode = Mode::Native,
             "--virtual" => mode = Mode::Virtual,
@@ -242,7 +254,7 @@ fn run() -> Result<()> {
             "--windowed" => windowed = true,
             "--help" | "-h" => {
                 println!(
-                    "tidalock [--interface thunderbolt0] [--peer IPv4] [--native | --virtual | --reverse | --reverse-view-only] [--windowed] [--hz 60..120 | --legacy]\nF11 toggles fullscreen. Close the window to disconnect."
+                    "tidalock [--interface thunderbolt0] [--peer IPv4] [--native | --virtual | --reverse | --reverse-view-only] [--windowed] [--hz 60..120 | --legacy]\ntidalock --send FILE...  Send files or folders to the connected Mac\nF11 toggles fullscreen. Close the window to disconnect."
                 );
                 return Ok(());
             }

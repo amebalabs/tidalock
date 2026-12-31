@@ -13,12 +13,14 @@ Use Tidalock to work on one Mac from another, or to go back and forth between a 
 - Work on a second Mac in a sharp [4K or 5K Retina window](#mac-to-mac-display-and-controls), or in full screen.
 - [Hear its sound](#listen-to-the-shared-mac) and [use your microphone on it](#use-your-microphone-on-the-shared-mac).
 - Switch its desktops with trackpad swipes.
+- [Copy and paste text between them, and send files of any size](#share-the-clipboard-and-files).
 
 **With a Mac and Omarchy**
 
 - Bring your Mac’s built-in display to Omarchy, or give the Mac an extra 5K desktop there.
 - View or control Omarchy from a window on your Mac, [even with no monitor attached](#use-omarchy-without-a-monitor).
 - Switch direction from the menu bar on either computer.
+- [Copy and paste text between them, and send files of any size](#share-the-clipboard-and-files).
 
 ## What you need
 
@@ -234,9 +236,33 @@ Good to know:
 
 </details>
 
+## Share the clipboard and files
+
+Both are off until you turn them on in **Settings… → Clipboard & Files**. With two Macs, turn them on in both. With Omarchy, the setting on the Mac covers both computers. They need v0.10.0 (now in [beta](https://github.com/amebalabs/tidalock/releases)) or later on both computers and don’t work in view-only sessions.
+
+### Copy and paste text
+
+Turn on **Share Clipboard**, copy text on either computer and paste it on the other. Only plain text up to 8 MB is shared, and only what you copy while the computers are connected.
+
+The first time, macOS may ask whether Tidalock can paste from other apps. To stop it asking for every copy, allow Tidalock in **System Settings → Privacy & Security → Paste from Other Apps**.
+
+Text that a password manager marks as private isn’t sent. Not every app marks its passwords, so turn sharing off if that matters to you.
+
+### Send files
+
+Turn on **Transfer Files**, then:
+
+- **From the computer you’re sitting at:** drop files or folders on the remote desktop.
+- **From either Mac:** choose **Send Files…** from the Tidalock menu.
+- **From Omarchy:** run `tidalock --send FILE...` in a terminal.
+
+They arrive in the other computer’s **Downloads** folder, wherever you drop them. Nothing is replaced: a second `photo.jpg` becomes `photo 2.jpg`. A file only appears once all of it has arrived. If the connection drops, send it again, because transfers don’t resume.
+
+Copying files and pasting them on the other computer isn’t supported. Finder tags and other extended attributes aren’t sent.
+
 ## Privacy and security
 
-- Your screen, input and audio are encrypted and stay on the cable.
+- Your screen, input, audio, clipboard and files are encrypted and stay on the cable.
 - The first pairing isn’t protected against someone tampering with the cable, so use one you trust. After that, each computer checks the other’s saved key.
 - On a Mac, the pairing is stored in your Keychain. On Linux, it’s in `~/.local/state/tidalock/pair`. Never share that file.
 
@@ -250,6 +276,8 @@ Good to know:
 | TCP 49380 | Menu commands |
 | TCP 49381 | System audio |
 | TCP 49382 | Microphone |
+| TCP 49383 | Clipboard |
+| TCP 49384 | Files |
 
 Both computers need an IPv4 address on the cable’s network interface.
 

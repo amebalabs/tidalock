@@ -17,12 +17,12 @@ private final class SizedPane: SettingsPane {
 func testSettings() throws {
   // Every state either allows the change or explains why it can't happen.
   var state = SettingsState()
-  precondition(state.displayReason != nil && state.audioReason != nil)
+  precondition(state.displayReason != nil && state.audioReason != nil && state.sharingReason != nil)
   state.role = .secondary
   precondition(state.displayReason == nil)
-  precondition(state.audioReason != nil)
+  precondition(state.audioReason != nil && state.sharingReason != nil)
   state.paired = true
-  precondition(state.audioReason == nil)
+  precondition(state.audioReason == nil && state.sharingReason == nil)
   state.idle = false
   precondition(state.displayReason == "Connecting…")
   state.hostsBuiltIn = false
@@ -37,7 +37,7 @@ func testSettings() throws {
   precondition(state.displayReason != nil && state.audioReason == nil && state.audioRole == .main)
   for blocked in [true, false] {
     state = SettingsState(role: .secondary, paired: true, blocked: blocked, choosing: !blocked)
-    precondition(state.displayReason != nil && state.audioReason != nil)
+    precondition(state.displayReason != nil && state.audioReason != nil && state.sharingReason != nil)
   }
 
   let suite = "tidalock.settings.tests.\(UUID().uuidString)"

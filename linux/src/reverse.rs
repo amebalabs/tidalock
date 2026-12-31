@@ -191,6 +191,9 @@ pub fn share(session: Session) -> Result<()> {
         "Sharing the active Omarchy display with the paired Mac ({}). Ctrl+C stops sharing.",
         if control { "control" } else { "view only" }
     );
+    if control {
+        crate::share::start(peer.clone());
+    }
     crate::audio::start(peer, control);
     let mut encoder = Encoder::default();
     let mut requested = display;

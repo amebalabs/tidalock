@@ -41,6 +41,14 @@ The target is 24–120 Hz, capped by `--hz`. Actual frame rate depends on captur
 
 Reverse requires one Wayland output with wlr-screencopy v3 and 32-bit BGRA or BGRX. Control requires the Wayland virtual pointer protocol and user access to /dev/uinput. Command sends Meta and Option sends Alt before Linux remapping. Passthrough preserves left and right modifiers, so Right Option can act as AltGr. With passthrough off, both sides use the left modifier. See [keyboard passthrough](../README.md#use-omarchy-keyboard-shortcuts-from-the-mac) to use Omarchy’s shortcuts with Karabiner-Elements. Only start reverse control with a trusted paired Mac. Close the Mac viewer or press Ctrl+C in the Linux terminal to stop sharing. [Sound and microphone](../README.md#hear-omarchy-and-use-your-macs-microphone-there) use `pw-record`, `pw-cat` and `pactl` from PipeWire and libpulse. Omarchy connects out to TCP 49381 and 49382 on the Mac, which listens only while an option is on. No extra inbound firewall rule is needed.
 
+## Clipboard and files
+
+[Both](../README.md#share-the-clipboard-and-files) work in either direction while the session has control. The Mac’s settings decide what is on. Omarchy connects out to TCP 49383 and 49384, so no extra inbound firewall rule is needed.
+
+The clipboard needs a compositor with wlr-data-control, such as Hyprland. Text from the Mac stays available until Tidalock disconnects, or longer if you run a clipboard manager. Copies offering `x-kde-passwordManagerHint` are never sent.
+
+Drop files on the viewer, or run `tidalock --send FILE...` while connected. Ctrl+C cancels. Received files go to the folder `xdg-user-dir DOWNLOAD` reports, or `~/Downloads`.
+
 ## Connect
 
 1. Connect the computers directly with a Thunderbolt 4 or USB4 data cable. Use a trusted direct link for first pairing. Discovery is unauthenticated.
@@ -80,6 +88,8 @@ To time the codec and local capture, run
 cargo test --release bench:: -- --ignored --nocapture --test-threads=1
 RUSTFLAGS="-C target-cpu=native" cargo test --release bench:: -- --ignored --nocapture --test-threads=1
 ```
+
+In a disposable Wayland session with wl-clipboard, `cargo test --release clipboard:: -- --ignored` checks the clipboard against the real compositor. It replaces the clipboard contents.
 
 Smoke tests use isolated network namespaces, Node, Xvfb, xauth, xdotool, ImageMagick, iproute2 and a writable TMPDIR. The reverse test captures a real 5K Wayland frame and sends it to a local disposable peer. The Wayland viewer test briefly opens a window. Forward tests deliberately corrupt the final record to check authentication.
 

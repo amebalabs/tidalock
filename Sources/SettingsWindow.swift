@@ -1,7 +1,7 @@
 import AppKit
 
 enum SettingsTab: String, CaseIterable {
-  case general, display, audio, keyboard
+  case general, display, audio, keyboard, sharing
   static let key = "settingsTab"
 
   var title: String {
@@ -10,6 +10,7 @@ enum SettingsTab: String, CaseIterable {
     case .display: return "Display"
     case .audio: return "Audio"
     case .keyboard: return "Keyboard & Gestures"
+    case .sharing: return "Clipboard & Files"
     }
   }
   var symbol: String {
@@ -18,6 +19,7 @@ enum SettingsTab: String, CaseIterable {
     case .display: return "display"
     case .audio: return "speaker.wave.2"
     case .keyboard: return "keyboard"
+    case .sharing: return "doc.on.clipboard"
     }
   }
 }
@@ -50,6 +52,11 @@ struct SettingsState {
   var audioReason: String? {
     if let setupReason { return setupReason }
     return paired ? nil : "Pair with another computer to change audio settings."
+  }
+
+  var sharingReason: String? {
+    if let setupReason { return setupReason }
+    return paired ? nil : "Pair with another computer to share the clipboard and files."
   }
 
   // Audio follows the person. A Secondary Mac linked to Omarchy is the one

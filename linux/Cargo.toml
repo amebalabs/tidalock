@@ -1,6 +1,6 @@
 [package]
 name = "tidalock"
-version = "0.9.1"
+version = "0.10.0-beta.1"
 edition = "2024"
 publish = false
 
@@ -15,7 +15,7 @@ wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 tempfile = "3"
 memmap2 = "0.9"
-rustix = { version = "1", features = ["event", "pipe"] }
+rustix = { version = "1", features = ["event", "fs", "pipe"] }
 evdev = "0.13"
 
 [dev-dependencies]

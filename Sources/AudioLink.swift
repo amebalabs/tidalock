@@ -8,10 +8,10 @@ final class AudioLink {
   static let share = "shareSystemAudio"
   static let play = "playRemoteAudio"
   static let mute = "muteSharedMac"
-  private let channel: AudioChannel
+  private let channel: SideChannel
   private var route = MicrophoneRoute()
 
-  init(_ channel: AudioChannel) {
+  init(_ channel: SideChannel) {
     self.channel = channel
     restoreInput()
   }
@@ -48,30 +48,6 @@ final class AudioLink {
   }
   private(set) var status: Status?
   private var playbackFailed = false
-
-  // An outgoing connect can finish after the user has stopped sharing.
-  private final class Connection {
-    private let lock = NSLock()
-    private var wire: Wire?
-    private var cancelled = false
-    func attach(_ wire: Wire) throws {
-      lock.lock()
-      defer { lock.unlock() }
-      guard !cancelled else { throw Fault.closed }
-      self.wire = wire
-    }
-    func checkActive() throws {
-      lock.lock()
-      defer { lock.unlock() }
-      if cancelled { throw Fault.closed }
-    }
-    func stop() {
-      lock.lock()
-      defer { lock.unlock() }
-      cancelled = true
-      wire?.stop()
-    }
-  }
 
   private func restoreInput() {
     if channel == .microphone {
@@ -181,7 +157,7 @@ final class AudioLink {
         let wire = try incoming ?? Wire.connect(peer.ip, listen: false, port: channel.port)
         try attempt.attach(wire)
         let link = try Session(wire, identity: identity, peer: peer.info.key, host: listening,
-                               audioFor: video, channel: channel)
+                               boundTo: video, channel: channel)
         let inputName = device?.localizedName
         let ready: (PCMFormat) -> Void = { format in
           Logger().notice("Audio connected at \(format.rate, privacy: .public) Hz")

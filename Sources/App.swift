@@ -60,6 +60,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var sharingPower: SharingPower?
   let audio = AudioLink(.system)
   let microphone = AudioLink(.microphone)
+  let clipboard = ClipboardLink()
+  let files = FilesLink()
   let desktopMenu = DesktopMenu()
   let scalePanel = ScalePanel()
   var settings: SettingsWindow?
@@ -457,6 +459,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
   }
   func applicationDidBecomeActive(_ note: Notification) {
+    // Pasting right after switching to the viewer should use the latest copy.
+    clipboard.sendChanges()
     refreshAccess()
     viewer?.updateShortcuts()
     settings?.refresh()
@@ -490,6 +494,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     sharingPower = nil
     audio.stop()
     microphone.stop()
+    clipboard.stop()
+    files.stop()
     host?.releaseInput()
     viewer?.resignControl()
   }
@@ -549,10 +555,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if Date().timeIntervalSince(checkedAt) > 0.75 { refreshAccess() }
     let wasAvailable = discovery.available
     let ready = !configuring && !recovery.paused
-    let canStream = pairing != nil && ready && !sessionInactive && !sleeping
+    let canShare = pairing != nil && ready && !sessionInactive
+    let canStream = canShare && !sleeping
+    let offers = Offers(
+      audio: canStream && audio.advertise(role),
+      microphone: canStream && !microphoneSuspended && microphone.advertise(role),
+      clipboard: canShare && clipboard.enabled, files: canShare && files.enabled)
     do {
-      try discovery.poll(role, ready: ready, audio: canStream && audio.advertise(role),
-                         microphone: canStream && !microphoneSuspended && microphone.advertise(role))
+      try discovery.poll(role, ready: ready, offers: offers)
     } catch {
       discovery.reset()
       // Discovery finds new peers. A bridge address or listener can be
@@ -570,6 +580,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       host?.checkCapture()
       audio.poll(self)
       if !microphoneSuspended { microphone.poll(self) }
+      clipboard.poll(self)
+      files.poll(self)
+      viewer?.updateTransferNotice(files.notice)
       viewer?.checkShortcutAccess()
       viewer?.reportActivity(away: viewerAway)
       // TCP keepalives detect a lost cable even when the desktop is still.
@@ -780,6 +793,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let old = active
     audio.stop()
     microphone.stop(resetRoute: true)
+    clipboard.stop()
+    files.stop()
     active = nil
     old?.wire.stop()
     let reconnecting = pairing != nil && !recovery.paused
@@ -829,6 +844,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     sharingPower = nil
     audio.stop()
     microphone.stop()
+    clipboard.stop()
+    files.stop()
     desktopMenu.reset()
     generation += 1
     active?.wire.stop()
