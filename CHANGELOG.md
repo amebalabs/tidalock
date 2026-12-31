@@ -1,3 +1,28 @@
+## v0.10.0-beta.1
+
+Copy and paste text between your computers, and send files of any size over the same cable.
+
+This is a beta. It has passed automated tests, including transfers between the Mac and Linux code, but hasn’t been tried between two computers over Thunderbolt yet.
+
+### Clipboard
+
+- Turn on **Share Clipboard** in **Settings… → Clipboard & Files**, then copy text on one computer and paste it on the other.
+- Text that a password manager marks as private isn’t sent.
+- If macOS asks for access on every copy, allow Tidalock in **System Settings → Privacy & Security → Paste from Other Apps**.
+
+### Files
+
+- Turn on **Transfer Files** in the same place, then drop files or folders on the remote desktop.
+- You can also choose **Send Files…** from the Tidalock menu on a Mac, or run `tidalock --send FILE...` on Omarchy.
+- Files arrive in the other computer’s **Downloads** folder and never replace anything there. Transfers don’t resume if the connection drops.
+
+Both are off until you turn them on, and neither works in view-only sessions. With two Macs, turn them on in both.
+
+### Upgrade
+
+Install this beta on both computers. On a Mac, download Tidalock.zip below. On Omarchy, extract the [v0.10.0-beta.1 source archive](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.10.0-beta.1.tar.gz) and run `./linux/desktop/install.sh` from its root. Existing pairings keep working.
+
+
 ## v0.9.1
 
 See what Tidalock is doing from its menu bar icon.
