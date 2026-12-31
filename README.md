@@ -238,7 +238,7 @@ Good to know:
 
 ## Share the clipboard and files
 
-Both are off until you turn them on in **Settings… → Clipboard & Files**. With two Macs, turn them on in both. With Omarchy, the setting on the Mac covers both computers. They need v0.10.0 or later on both computers and don’t work in view-only sessions.
+Both are off until you turn them on in **Settings… → Clipboard & Files**. With two Macs, turn them on in both. With Omarchy, the setting on the Mac covers both computers. They need v0.10.0 (now in [beta](https://github.com/amebalabs/tidalock/releases)) or later on both computers and don’t work in view-only sessions.
 
 ### Copy and paste text
 
