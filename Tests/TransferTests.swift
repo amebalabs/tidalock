@@ -179,6 +179,29 @@ func transferTests() throws {
     }
   }
   print("PASS file source opt-in precedes queued records only when enabled")
+  let journal = root.appendingPathComponent("incoming-journal")
+  do {
+    let abandoned = root.appendingPathComponent(TransferReceiver.staging + "-abandoned")
+    let unrelated = root.appendingPathComponent(TransferReceiver.staging + "-unrelated")
+    let replaced = root.appendingPathComponent(TransferReceiver.staging + "-replaced")
+    for dir in [abandoned, unrelated, replaced] {
+      try files.createDirectory(at: dir, withIntermediateDirectories: false)
+    }
+    try Data([1, 2, 3]).write(to: abandoned.appendingPathComponent("partial"))
+    let active = try TransferStaging(abandoned, journal: journal)
+    withExtendedLifetime(active) { TransferStaging.recover(in: journal) }
+    precondition(files.fileExists(atPath: abandoned.path))
+    _ = try TransferStaging(replaced, journal: journal)
+    try files.moveItem(at: replaced, to: root.appendingPathComponent("moved"))
+    try files.createDirectory(at: replaced, withIntermediateDirectories: false)
+    precondition(files.fileExists(atPath: unrelated.path))
+  }
+  TransferStaging.recover(in: journal)
+  precondition(!files.fileExists(atPath: root.path + "/.tidalock-incoming-abandoned"))
+  precondition(files.fileExists(atPath: root.path + "/.tidalock-incoming-unrelated"))
+  precondition(files.fileExists(atPath: root.path + "/.tidalock-incoming-replaced"))
+  print("PASS recover abandoned transfers only, preserving active and unrelated folders")
+
   func connect(resolve: @escaping (CGPoint) -> URL? = { _ in nil }) throws -> (End, End, Wire, DispatchGroup) {
     var fds: [Int32] = [-1, -1]
     precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
@@ -190,7 +213,7 @@ func transferTests() throws {
         let session = try! Session(
           wires[i], identity: [first, second][i],
           peer: [second, first][i].publicKey.rawRepresentation, host: i == 0)
-        try? ends[i].transfer.run(session, folder: [left, right][i], resolveDrop: resolve)
+        try? ends[i].transfer.run(session, folder: [left, right][i], journal: journal, resolveDrop: resolve)
       }
     }
     return (ends[0], ends[1], wires[0], group)
@@ -225,7 +248,8 @@ func transferTests() throws {
     try files.removeItem(at: fallback)
     sender.transfer.send([item], drop: .zero)
     precondition(sender.next() == .failed("Couldn’t save files on the other Mac.", sending: true))
-    guard case .failed(_, sending: false) = recipient.next() else { fatalError("Created vanished folder") }
+    guard case .failed(let reason, sending: false) = recipient.next() else { fatalError("Created vanished folder") }
+    precondition(!reason.isEmpty && reason != "Couldn’t save files on the other Mac.")
     precondition(!files.fileExists(atPath: missing.path))
     try files.removeItem(at: right.appendingPathComponent("drop.txt"))
     try files.removeItem(at: right.appendingPathComponent("drop 2.txt"))
@@ -326,11 +350,22 @@ func transferTests() throws {
   try handle.close()
   let before = try contents(right)
   let previous = b.transfer.availableCopy
-  a.transfer.offer { [huge] in [huge] }
+  a.transfer.offer { [photo] in [photo] }
   b.waitUntil { $0.availableCopy != nil && $0.availableCopy != previous }
   precondition(b.transfer.paste(b.transfer.availableCopy!, into: destination))
   b.waitUntil { ($0.incoming?.done ?? 0) > 0 }
-  a.transfer.offer(nil)
+  a.transfer.offer(nil) // A new text copy does not cancel the accepted paste.
+  precondition(a.next() == .sent("photo.jpg"))
+  guard case .received(_, let saved) = b.next() else { fatalError("Clipboard change stopped paste") }
+  let copiedBytes = try Data(contentsOf: saved[0])
+  precondition(copiedBytes == big)
+  try files.removeItem(at: saved[0])
+  b.waitUntil { $0.availableCopy == nil }
+  a.transfer.offer { [huge] in [huge] }
+  b.waitUntil { $0.availableCopy != nil }
+  precondition(b.transfer.paste(b.transfer.availableCopy!, into: destination))
+  b.waitUntil { ($0.incoming?.done ?? 0) > 0 }
+  a.transfer.revokeCopies()
   precondition(a.next() == .cancelled && b.next() == .cancelled)
   b.waitUntil { $0.availableCopy == nil }
   let afterRevocation = try contents(destination)

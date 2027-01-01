@@ -323,6 +323,7 @@ fn run() -> Result<()> {
     if menu {
         return wire::menu(&device, &dir, peer);
     }
+    transfer::recover_incoming(dir.join("incoming"));
     let session = wire::connect(&device, &dir, rate, mode, peer)?;
     if matches!(mode, Mode::Reverse(_)) {
         reverse::share(session)

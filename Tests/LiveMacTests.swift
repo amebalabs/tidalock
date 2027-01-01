@@ -6,6 +6,10 @@ func testLiveMac() throws {
   let window = DesktopExtent.fittingMacWindow(CGSize(width: 1554, height: 875))!
   precondition(window.w == 1552 && window.h == 873)
   precondition(DesktopExtent.fittingMacWindow(CGSize(width: 6400, height: 4500)) == .fiveK)
+  precondition(DesktopExtent.fiveK.limitedToBacking(3840) == .fourK)
+  precondition(DesktopExtent.fourK.limitedToBacking(5120) == .fourK)
+  precondition(DesktopExtent.fiveK.limitedToBacking(6400) == .fiveK)
+  precondition(DesktopExtent.fiveK.limitedToBacking(nil) == .fiveK)
   precondition(DesktopExtent.fittingMacWindow(.zero) == nil)
   for bytes: [UInt8] in [[0, 16, 0, 9], [15, 0, 8, 0], [24, 0, 13, 128]] {
     rejects { _ = try DesktopExtent(macHeader: Data("SIZE".utf8) + Data(bytes)) }

@@ -71,7 +71,12 @@ func imageClipboardTests() throws {
   local.clearContents()
   local.setString("newer", forType: .string)
   precondition(sender.read(at: sender.seen, images: true) == nil)
-  print("PASS clipboard image opt-in, PNG/TIFF, privacy, bounds, stale copies and echoes")
+  local.clearContents()
+  local.setData(png, forType: .png)
+  local.setString("A\tB", forType: .string)
+  precondition(sender.changed(images: true))
+  precondition(sender.read(at: sender.seen, images: true) == ClipboardSync.record("A\tB"))
+  print("PASS clipboard image opt-in, PNG/TIFF, text over previews, privacy, bounds, stale copies and echoes")
   try screenshotTest()
 }
 

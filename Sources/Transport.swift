@@ -28,6 +28,12 @@ struct DesktopExtent: Equatable {
     let units = Int(max(40, min(320, size.width / 16, size.height / 9)))
     return Self(w: units * 16, h: units * 9)
   }
+  // The negotiated stream size can differ from the workspace backing size.
+  // Leave upscaling to the viewer instead of sending interpolated pixels.
+  func limitedToBacking(_ pixels: Int?) -> Self {
+    guard let pixels, pixels >= 640, pixels < w else { return self }
+    return Self(w: pixels / 16 * 16, h: pixels / 16 * 9)
+  }
   init(macHeader data: Data) throws {
     try self.init(header: data)
     guard (640...5120).contains(w), w * 9 == h * 16 else { throw Fault.invalid }

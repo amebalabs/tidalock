@@ -177,7 +177,12 @@ final class FilesLink: ShareLink {
   private(set) var result: String?
   private var resultShown: TimeInterval = 0
 
-  init() { super.init(.files, preference: Self.preference) }
+  private static let journal = URL.applicationSupportDirectory.appending(path: "Tidalock/Incoming")
+
+  init() {
+    super.init(.files, preference: Self.preference)
+    DispatchQueue.global(qos: .utility).async { TransferStaging.recover(in: FilesLink.journal) }
+  }
 
   var ready: Bool { transfer != nil }
   var busy: Bool { progress != nil }
@@ -217,7 +222,7 @@ final class FilesLink: ShareLink {
       // Linux activation belongs to one authenticated file channel. Closing
       // also revokes a pending offer; never replay selections on reconnect.
       stop()
-    } else if !enabled { transfer?.offer(nil) }
+    } else if !enabled { transfer?.revokeCopies() }
   }
 
   func paste(_ id: UInt64, into folder: URL) -> Bool {
@@ -253,7 +258,7 @@ final class FilesLink: ShareLink {
         return host.display
       }
     }
-    try transfer.run(session, folder: folder) { point in
+    try transfer.run(session, folder: folder, journal: Self.journal) { point in
       guard let display = sharedDisplay(), let target = FinderDrop.folder(at: point, on: display),
         sharedDisplay() == display else { return nil }
       return target

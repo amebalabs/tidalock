@@ -112,7 +112,7 @@ Turn on **Use Tidalock as main display** to put the menu bar and new windows on 
 
 - Tidalock uses the 4K stream when both Macs support it and your viewing display renders at 3840 × 2160. Otherwise it uses 5K.
 - **Native 2×** is **Larger Text** (1920 × 1080) on 4K and **Default** (2560 × 1440) on 5K.
-- Each stream remembers its own workspace size. With the beta on both Macs, **Window → Connection Inspector → Stream resolution** changes the transmitted pixels without rearranging the shared Mac’s windows. **Match Display** switches between 4K and 5K, **Match Window** fits the 16:9 picture to the viewer, and **Keep Current** stops automatic changes. With older peers, reconnect to change the stream resolution.
+- Each stream remembers its own workspace size. With the beta on both Macs, **Window → Connection Inspector → Stream resolution** changes the transmitted pixels without rearranging the shared Mac’s windows. **Match Display** targets 4K or 5K without upscaling beyond the shared workspace’s backing pixels, **Match Window** fits the 16:9 picture to the viewer, and **Keep Current** stops automatic changes. With older peers, reconnect to change the stream resolution.
 - If a size isn’t available, Tidalock tries Default. If you change the display yourself, your choice stays for that session. Mirrored displays are left alone.
 
 </details>
@@ -284,7 +284,7 @@ In the Mac viewer, choose **Window → Copy Remote Screenshot** or use the Tidal
 
 To share images, turn on **Share Clipboard** and **Include Images** in **Settings… → Clipboard & Files** on both Macs, or just on the Mac for Omarchy. Both computers need a version that supports images. Older versions still share text only.
 
-Tidalock shares still PNG images and converts TIFF copies on the Mac to PNG. The limit is 32 MB encoded, 8192 pixels per side and 33,554,432 pixels total. To send an image file from Finder, use file transfer instead.
+Tidalock shares still PNG images and converts TIFF copies on the Mac to PNG. When an app supplies both text and an image preview, Tidalock shares the editable text. The limit is 32 MB encoded, 8192 pixels per side and 33,554,432 pixels total. To send an image file from Finder, use file transfer instead.
 
 ### Paste copied files (beta)
 
@@ -295,7 +295,7 @@ Turn on **Transfer Files** on both Macs, or just on the Mac for Omarchy. Also tu
    - **Mac:** Right-click one destination folder in Finder and choose **Paste Here with Tidalock** under Services or Quick Actions. Or choose **Paste Files from Other Mac…** or **Paste Files from Omarchy…** from the Tidalock menu and select a folder.
    - **Omarchy:** Run `tidalock --paste` in the destination directory, or `tidalock --paste ~/Documents`.
 
-Copying sends only a notice, not names, paths or contents. The paired computer can request those files until you copy something else, disable sharing or disconnect. The transfer reads the files at paste time. You can paste again to retry. Existing files are never replaced. Finder’s ordinary **⌘V** still uses the local clipboard.
+Copying sends only a notice, not names, paths or contents. The paired computer can request those files until you copy something else, disable sharing or disconnect. The transfer reads the files at paste time. Once the transfer starts, copying something else won’t interrupt it. Turning off sharing or cancelling the transfer still stops it. You can paste again to retry. Existing files are never replaced. Finder’s ordinary **⌘V** still uses the local clipboard.
 
 ### Send files
 

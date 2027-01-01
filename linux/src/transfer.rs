@@ -7,10 +7,14 @@ use std::{
     collections::HashSet,
     fs::{self, File},
     io::{Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, symlink},
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink},
+        io::AsRawFd,
+    },
     path::{Path, PathBuf},
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -279,6 +283,158 @@ impl std::fmt::Display for Invalid {
 }
 impl std::error::Error for Invalid {}
 
+// Only desktop startup installs a journal. Unit receivers never use the user's state.
+static INCOMING: OnceLock<File> = OnceLock::new();
+const SUFFIX: usize = 16;
+
+fn directory(path: &Path) -> Result<File> {
+    use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+    Ok(File::from(openat2(
+        CWD,
+        path,
+        OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::RDONLY,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    )?))
+}
+
+fn pinned(dir: &File) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()))
+}
+
+fn journal(path: &Path) -> Result<File> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)?;
+    let dir = directory(path)?;
+    let info = dir.metadata()?;
+    ensure!(
+        info.uid() == fs::metadata("/proc/self")?.uid() && info.mode() & 0o077 == 0,
+        "incoming journal isn't private"
+    );
+    Ok(dir)
+}
+
+pub fn recover_incoming(path: PathBuf) {
+    match journal(&path) {
+        Ok(dir) => {
+            recover(&dir);
+            let _ = INCOMING.set(dir);
+        }
+        Err(e) => eprintln!("File transfer recovery unavailable: {e:#}"),
+    }
+}
+
+struct Staging {
+    device: u64,
+    inode: u64,
+    entry: Option<(PathBuf, File)>,
+}
+impl Staging {
+    fn track(path: &Path, journal: Option<&File>) -> Result<Self> {
+        let info = directory(path)?.metadata()?;
+        let mut stage = Self {
+            device: info.dev(),
+            inode: info.ino(),
+            entry: None,
+        };
+        if let Some(dir) = journal {
+            let entry = pinned(dir).join(path.file_name().context("missing staging name")?);
+            // Publish only complete, already locked records. Keep the lock through cleanup.
+            let mut record = tempfile::NamedTempFile::new_in(pinned(dir))?;
+            record.as_file().try_lock()?;
+            record.write_all(&stage.device.to_le_bytes())?;
+            record.write_all(&stage.inode.to_le_bytes())?;
+            record.write_all(path.as_os_str().as_bytes())?;
+            let lock = record.persist_noclobber(&entry)?;
+            stage.entry = Some((entry, lock));
+        }
+        Ok(stage)
+    }
+
+    fn remove(self, path: &Path) -> Result<()> {
+        use rustix::fs::{AtFlags, unlinkat};
+        let parent = directory(path.parent().context("missing staging parent")?)?;
+        let name = path.file_name().context("missing staging name")?;
+        let dir = directory(path)?;
+        let info = dir.metadata()?;
+        ensure!(
+            (info.dev(), info.ino()) == (self.device, self.inode),
+            "staging directory changed"
+        );
+        // Recurse only through the verified descriptor, even if the name is swapped.
+        for child in fs::read_dir(pinned(&dir))? {
+            let child = child?;
+            if child.file_type()?.is_dir() {
+                fs::remove_dir_all(child.path())?;
+            } else {
+                fs::remove_file(child.path())?;
+            }
+        }
+        let current = fs::symlink_metadata(pinned(&parent).join(name))?;
+        ensure!(
+            (current.dev(), current.ino()) == (self.device, self.inode),
+            "staging directory changed"
+        );
+        unlinkat(&parent, name, AtFlags::REMOVEDIR)?;
+        if let Some((entry, lock)) = self.entry {
+            let current = fs::symlink_metadata(&entry)?;
+            let record = lock.metadata()?;
+            if (current.dev(), current.ino()) == (record.dev(), record.ino()) {
+                fs::remove_file(entry)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn recover(dir: &File) {
+    let Ok(entries) = fs::read_dir(pinned(dir)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let _ = recover_one(&entry.path());
+    }
+}
+
+fn recover_one(entry: &Path) -> Result<()> {
+    use rustix::fs::{Mode, OFlags, open};
+    let name = entry.file_name().context("missing journal name")?;
+    let suffix = name
+        .as_bytes()
+        .strip_prefix(STAGING.as_bytes())
+        .context("not a staging record")?;
+    ensure!(suffix.len() == SUFFIX && suffix.iter().all(u8::is_ascii_alphanumeric));
+    let mut lock = File::from(open(
+        entry,
+        OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        Mode::empty(),
+    )?);
+    let info = lock.metadata()?;
+    ensure!(
+        info.is_file()
+            && info.len() <= 16 + 4096
+            && info.mode() & 0o077 == 0
+            && info.uid() == fs::metadata("/proc/self")?.uid()
+    );
+    lock.try_lock()?;
+    let mut device = [0; 8];
+    let mut inode = [0; 8];
+    lock.read_exact(&mut device)?;
+    lock.read_exact(&mut inode)?;
+    let mut bytes = Vec::new();
+    Read::by_ref(&mut lock).take(4097).read_to_end(&mut bytes)?;
+    let path = Path::new(std::ffi::OsStr::from_bytes(&bytes));
+    ensure!(bytes.len() <= 4096 && path.is_absolute() && path.file_name() == Some(name));
+    Staging {
+        device: u64::from_le_bytes(device),
+        inode: u64::from_le_bytes(inode),
+        entry: Some((entry.into(), lock)),
+    }
+    .remove(path)
+}
+
 #[derive(PartialEq)]
 enum Phase {
     Idle,
@@ -289,6 +445,7 @@ struct Receiver {
     folder: PathBuf,
     paste: Option<Paste>,
     staged: PathBuf,
+    staging: Option<Staging>,
     phase: Phase,
     output: Option<(File, SystemTime)>,
     left: u64,
@@ -306,6 +463,7 @@ impl Receiver {
     fn new(folder: PathBuf) -> Self {
         Self {
             staged: PathBuf::new(),
+            staging: None,
             paste: None,
             folder,
             phase: Phase::Idle,
@@ -319,8 +477,8 @@ impl Receiver {
     }
     fn abort(&mut self) {
         self.output = None;
-        if self.phase == Phase::Receiving {
-            let _ = fs::remove_dir_all(&self.staged);
+        if let Some(staging) = self.staging.take() {
+            let _ = staging.remove(&self.staged);
         }
         self.phase = Phase::Idle;
     }
@@ -368,10 +526,13 @@ impl Receiver {
                 fs::create_dir_all(&self.folder)?;
             }
             // A selected destination may contain a user-owned .tidalock-incoming.
-            self.staged = tempfile::Builder::new()
+            let temp = tempfile::Builder::new()
                 .prefix(STAGING)
-                .tempdir_in(&self.folder)?
-                .keep();
+                .rand_bytes(SUFFIX)
+                .permissions(fs::Permissions::from_mode(0o700))
+                .tempdir_in(self.folder.canonicalize()?)?;
+            self.staging = Some(Staging::track(temp.path(), INCOMING.get())?);
+            self.staged = temp.keep();
             self.phase = Phase::Receiving;
             let disk = statvfs(&self.folder)?;
             ensure!(
@@ -471,8 +632,7 @@ impl Receiver {
                 }
             }
         }
-        let _ = fs::remove_dir_all(&self.staged);
-        self.phase = Phase::Idle;
+        self.abort();
         Ok(())
     }
 }
@@ -777,25 +937,28 @@ impl Files {
 
     // The outer error means the channel failed, the inner one only this batch.
     fn deliver(&self, job: &Job, tx: &mut Channel) -> Result<Result<String, String>> {
-        let check = |state: &State| -> Result<()> {
+        let check = |state: &State, preparing: bool| -> Result<()> {
             ensure!(state.open, Stop);
             match job {
                 Job::Send { cancelled, .. } => ensure!(!cancelled.load(Ordering::Relaxed), Stop),
-                Job::Requested(id) => {
+                Job::Requested(id) if preparing => {
                     ensure!(state.selection.as_ref().is_some_and(|(n, _)| n == id), Stop);
                 }
+                // A later copy retires the offer, not an accepted transfer.
+                // Opting out closes the file channel and stops both.
+                Job::Requested(_) => ensure!(state.source_enabled, Stop),
             }
             Ok(())
         };
-        let stopped = || check(&self.0.0.lock().unwrap());
         let prepare = || -> Result<Manifest> {
+            let stopped = || check(&self.0.0.lock().unwrap(), true);
             let copied;
             let paths = match job {
                 Job::Send { paths, .. } => paths,
                 Job::Requested(_) => {
                     let read = {
                         let state = self.0.0.lock().unwrap();
-                        check(&state)?;
+                        check(&state, true)?;
                         state.selection.as_ref().context(Stop)?.1.clone()
                     };
                     copied = read(&stopped)?;
@@ -806,7 +969,7 @@ impl Files {
             // Commit to Paste only if this is still the current selection. From
             // here on cancellation ends the batch with Cancel, not Expired.
             let mut state = self.0.0.lock().unwrap();
-            check(&state)?;
+            check(&state, true)?;
             state.waiting = true;
             Ok(manifest)
         };
@@ -824,6 +987,7 @@ impl Files {
             Job::Requested(id) => Record::Paste(*id, manifest.total, manifest.label.clone()),
         };
         tx.send(&start.encode())?;
+        let stopped = || check(&self.0.0.lock().unwrap(), false);
         let mut done = 0;
         let mut percent = None;
         for (source, record, identity) in &manifest.items {
@@ -1013,6 +1177,67 @@ mod tests {
     }
 
     #[test]
+    fn recovery_only_removes_abandoned_staging() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = journal(&root.path().join("incoming")).unwrap();
+        let target = root.path().join(std::ffi::OsStr::from_bytes(b"dest\xff"));
+        fs::create_dir(&target).unwrap();
+        let make = || {
+            tempfile::Builder::new()
+                .prefix(STAGING)
+                .rand_bytes(SUFFIX)
+                .tempdir_in(&target)
+                .unwrap()
+                .keep()
+        };
+        let lookalike = make();
+        let active = make();
+        let partial = active.join("partial");
+        fs::write(&partial, b"data").unwrap();
+        let lock = Staging::track(&active, Some(&dir)).unwrap();
+        recover(&dir);
+        assert!(partial.exists());
+        drop(lock); // Process exit releases the lock without running Receiver::abort.
+        recover(&dir);
+        assert!(!active.exists());
+        assert!(lookalike.is_dir());
+        assert_eq!(fs::read_dir(pinned(&dir)).unwrap().count(), 0);
+
+        let normal = make();
+        Staging::track(&normal, Some(&dir))
+            .unwrap()
+            .remove(&normal)
+            .unwrap();
+        assert!(!normal.exists());
+        assert_eq!(fs::read_dir(pinned(&dir)).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn recovery_rejects_substituted_directories_and_symlinks() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = journal(&root.path().join("incoming")).unwrap();
+        let stage = tempfile::Builder::new()
+            .prefix(STAGING)
+            .rand_bytes(SUFFIX)
+            .tempdir_in(root.path())
+            .unwrap()
+            .keep();
+        drop(Staging::track(&stage, Some(&dir)).unwrap());
+        let original = root.path().join("original");
+        fs::rename(&stage, &original).unwrap();
+        fs::create_dir(&stage).unwrap();
+        fs::write(stage.join("mine"), b"keep").unwrap();
+        recover(&dir);
+        assert_eq!(fs::read(stage.join("mine")).unwrap(), b"keep");
+        fs::rename(&stage, root.path().join("replacement")).unwrap();
+        symlink(&original, &stage).unwrap();
+        fs::write(original.join("partial"), b"keep").unwrap();
+        recover(&dir);
+        assert!(stage.is_symlink());
+        assert!(original.join("partial").exists());
+    }
+
+    #[test]
     fn source_requires_activation_and_a_current_request() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("private-name");
@@ -1079,6 +1304,33 @@ mod tests {
         assert_eq!(receive(&mut rx), Record::Offer(0));
         tx.send(&Record::Request(id).encode()).unwrap();
         assert_eq!(receive(&mut rx), Record::Expired(id));
+
+        // Exceed socket buffering so the new offer arrives before End. Replacing
+        // the clipboard after Paste must not cancel the accepted transfer.
+        let size = 32 * CHUNK as u64;
+        File::create(&path).unwrap().set_len(size).unwrap();
+        files.offer(Some(Arc::new(move |_| Ok(vec![path.clone()]))));
+        let id = offer_id(&mut rx);
+        tx.send(&Record::Request(id).encode()).unwrap();
+        assert_eq!(
+            receive(&mut rx),
+            Record::Paste(id, size, "private-name".into())
+        );
+        files.offer(None);
+        let mut replaced = false;
+        let mut received = 0;
+        loop {
+            match receive(&mut rx) {
+                Record::Offer(0) => replaced = true,
+                Record::File { size: n, .. } => assert_eq!(n, size),
+                Record::Data(data) => received += data.len() as u64,
+                Record::End => break,
+                other => panic!("unexpected response after clipboard replacement: {other:?}"),
+            }
+        }
+        assert!(replaced);
+        assert_eq!(received, size);
+        tx.send(&Record::Done.encode()).unwrap();
 
         // A copy replaced while the selection owner is responding must expire.
         let (started, reading) = mpsc::channel();

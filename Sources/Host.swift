@@ -29,7 +29,6 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
   private var sentCursor = CursorShape.arrow
   private var cursorPending = false
   private var lastPointer = 0.0
-  private var lastSample = 0.0
   // Only the serial sender advances the wire geometry. An old capture may
   // still be encoding when the next capture configuration takes effect.
   private var encodedSize: DesktopExtent
@@ -98,11 +97,13 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
   }
 
   private func sampleCursor() {
-    let now = FrameRate.time
-    guard !cursorPending, lastPointer > 0, now - lastPointer < 2 || now - lastSample > 0.3,
-      mailbox.readyForInput, !Controller.shared.sleeping, !Controller.shared.sessionInactive,
+    if cursorTimer != nil && FrameRate.time - lastPointer >= 2 {
+      cursorTimer?.invalidate()
+      cursorTimer = nil
+    }
+    guard !cursorPending, lastPointer > 0, mailbox.readyForInput,
+      !Controller.shared.sleeping, !Controller.shared.sessionInactive,
       viewerActivity.reportedAway != true else { return }
-    lastSample = now
     let inside = CGEvent(source: nil).map { CGDisplayBounds(display).contains($0.location) } ?? false
     let shape: CursorShape = inside ? .current() : .arrow
     guard shape != sentCursor else { return }
@@ -161,6 +162,9 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
   }
 
   func checkCapture() {
+    // A stationary pointer can change shape as content moves underneath it.
+    // Use the existing 300 ms tick while idle rather than a permanent 30 Hz timer.
+    if cursorTimer == nil && lastPointer > 0 { sampleCursor() }
     let now = FrameRate.time
     guard !session.nativeDisplay, !Controller.shared.sleeping else { return }
     if stream != nil, layout.needsCheck(at: now), let screens = DisplayLayout.active() {
@@ -178,9 +182,10 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
       }
       layout.record(screens)
     }
-    if let size = requestedSize, let stream, !resizing, mailbox.readyForInput,
+    if let request = requestedSize, let stream, !resizing, mailbox.readyForInput,
       !control.hasHeldInput, !Controller.shared.sessionInactive {
       requestedSize = nil
+      let size = request.limitedToBacking(CGDisplayCopyDisplayMode(display)?.pixelWidth)
       if size.w != pixelWidth || size.h != pixelHeight { resize(size, stream: stream) }
     }
     guard recovery.frameOverdue(at: now) else { return }

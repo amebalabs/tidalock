@@ -86,11 +86,11 @@ final class ClipboardSync {
   private func format(images: Bool) -> NSPasteboard.PasteboardType? {
     guard let types = board.types, !types.contains(.fileURL),
       !types.contains(where: { Self.excluded.contains($0.rawValue) }) else { return nil }
-    if images {
-      if types.contains(.png) { return .png }
-      if types.contains(.tiff) { return .tiff }
-    }
-    return types.contains(.string) ? .string : nil
+    // Spreadsheets and rich text editors can include an image preview.
+    if types.contains(.string) { return .string }
+    guard images else { return nil }
+    if types.contains(.png) { return .png }
+    return types.contains(.tiff) ? .tiff : nil
   }
 
   // Checking the count and types never triggers the privacy alert.

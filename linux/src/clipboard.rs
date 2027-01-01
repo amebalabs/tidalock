@@ -68,10 +68,11 @@ fn choose(types: &[String], images: bool) -> Option<&'static str> {
     {
         return None;
     }
-    if images && types.iter().any(|t| t == IMAGE) {
-        return Some(IMAGE);
-    }
-    TYPES.into_iter().find(|t| types.iter().any(|o| o == t))
+    // Prefer editable text over a spreadsheet or rich text preview.
+    TYPES
+        .into_iter()
+        .find(|t| types.iter().any(|o| o == t))
+        .or_else(|| (images && types.iter().any(|t| t == IMAGE)).then_some(IMAGE))
 }
 
 // Validate without allocating a full decoded 5K frame. Keep the original
@@ -541,7 +542,9 @@ mod tests {
     fn images_respect_format_privacy_and_size_limits() {
         let mut types = vec![IMAGE.to_string(), TYPES[0].to_string()];
         assert_eq!(choose(&types, false), Some(TYPES[0]));
-        assert_eq!(choose(&types, true), Some(IMAGE));
+        assert_eq!(choose(&types, true), Some(TYPES[0]));
+        assert_eq!(choose(&[IMAGE.into()], true), Some(IMAGE));
+        assert_eq!(choose(&[IMAGE.into()], false), None);
         for excluded in [SECRET, FILES, OWN] {
             types.push(excluded.into());
             assert_eq!(choose(&types, true), None);

@@ -208,6 +208,71 @@ struct TransferManifest {
   }
 }
 
+// Keep a private receipt for each staging directory, not a wildcard cleanup
+// rule for Downloads or for a user-selected folder. The exclusive lock lasts
+// until cleanup or process exit, including when another copy of the app runs.
+final class TransferStaging {
+  private struct Entry: Codable, Equatable {
+    let path: String
+    let device: dev_t
+    let inode: ino_t
+    let created: Int
+    let nanos: Int
+
+    init(_ url: URL) throws {
+      var info = stat()
+      guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
+        info.st_uid == getuid() else { throw TransferError("Can’t verify the incoming folder.") }
+      path = url.path
+      device = info.st_dev
+      inode = info.st_ino
+      created = info.st_birthtimespec.tv_sec
+      nanos = info.st_birthtimespec.tv_nsec
+    }
+  }
+
+  private let entry: Entry
+  private let receipt: URL
+  private let lock: FileHandle
+
+  init(_ folder: URL, journal: URL) throws {
+    entry = try Entry(folder)
+    try FileManager.default.createDirectory(at: journal, withIntermediateDirectories: true,
+                                             attributes: [.posixPermissions: 0o700])
+    receipt = journal.appendingPathComponent(folder.lastPathComponent)
+    let fd = open(receipt.path, O_WRONLY | O_CREAT | O_EXCL | O_EXLOCK | O_CLOEXEC, 0o600)
+    guard fd >= 0 else { throw TransferError("Can’t track the incoming folder.") }
+    lock = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    try lock.write(contentsOf: JSONEncoder().encode(entry))
+  }
+
+  func remove() { Self.remove(entry, receipt) }
+
+  private static func remove(_ entry: Entry, _ receipt: URL) {
+    let folder = URL(fileURLWithPath: entry.path)
+    guard folder.lastPathComponent == receipt.lastPathComponent,
+      (try? Entry(folder)) == entry else { return }
+    do {
+      try FileManager.default.removeItem(at: folder)
+      try FileManager.default.removeItem(at: receipt)
+    } catch {} // Retry at the next launch if a volume is temporarily unavailable.
+  }
+
+  static func recover(in journal: URL) {
+    guard let records = try? FileManager.default.contentsOfDirectory(at: journal,
+      includingPropertiesForKeys: nil) else { return }
+    for receipt in records where receipt.lastPathComponent.hasPrefix(TransferReceiver.staging + "-") {
+      let fd = open(receipt.path, O_RDONLY | O_EXLOCK | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+      guard fd >= 0 else { continue }
+      let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+      defer { try? file.close() }
+      guard let data = try? file.read(upToCount: 16_384),
+        let entry = try? JSONDecoder().decode(Entry.self, from: data) else { continue }
+      remove(entry, receipt)
+    }
+  }
+}
+
 final class TransferReceiver {
   static let staging = ".tidalock-incoming"
   private enum State { case idle, receiving, discarding }
@@ -222,13 +287,18 @@ final class TransferReceiver {
   private(set) var label = ""
   private(set) var total: UInt64 = 0
   private(set) var received: UInt64 = 0
+  private(set) var localFailure: String?
   private var claimed: UInt64 = 0
   var active: Bool { state == .receiving }
   var idle: Bool { state == .idle }
 
   private let targeted: Bool
 
-  init(_ folder: URL, targeted: Bool = false) {
+  private let journal: URL?
+  private var lease: TransferStaging?
+
+  init(_ folder: URL, targeted: Bool = false, journal: URL? = nil) {
+    self.journal = journal
     self.targeted = targeted
     self.folder = folder
     staged = folder.appendingPathComponent(Self.staging + "-" + UUID().uuidString)
@@ -260,6 +330,7 @@ final class TransferReceiver {
       abort()
       if record != .end && record != .cancel { state = .discarding }
       // Foundation errors can name the locally resolved Finder folder.
+      localFailure = error.localizedDescription
       let reason = targeted && !cancelled ? "Couldn’t save files on the other Mac." : error.localizedDescription
       return (.failed(reason), [])
     }
@@ -270,8 +341,13 @@ final class TransferReceiver {
     try? output?.close()
     output = nil
     current = nil
-    if state == .receiving { try? FileManager.default.removeItem(at: staged) }
+    if state == .receiving { removeStaging() }
     state = .idle
+  }
+
+  private func removeStaging() {
+    if let lease { lease.remove() } else { try? FileManager.default.removeItem(at: staged) }
+    lease = nil
   }
 
   private func step(_ record: TransferRecord) throws -> [URL]? {
@@ -290,6 +366,7 @@ final class TransferReceiver {
       try files.createDirectory(at: staged, withIntermediateDirectories: false,
                                 attributes: [.posixPermissions: 0o700])
       state = .receiving
+      if let journal { lease = try TransferStaging(staged, journal: journal) }
       let free = try folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         .volumeAvailableCapacityForImportantUsage ?? .max
       // Some network volumes report zero. Let the write fail there instead.
@@ -387,7 +464,7 @@ final class TransferReceiver {
         attempt += 1
       }
     }
-    try? FileManager.default.removeItem(at: staged)
+    removeStaging()
     state = .idle
     return saved
   }
@@ -423,6 +500,7 @@ final class FileTransfer {
   private var awaitingAnswer = false
   private var closed = false
   private var cancelSending = false
+  private var sendingPaste = false
   private var cancelReceiving = false
   private var _outgoing: Activity?
   private var _incoming: Activity?
@@ -448,6 +526,19 @@ final class FileTransfer {
       offered = read.map { (UInt64.random(in: 1 ... .max), $0) }
       replies.append(.offer(offered?.id ?? 0))
       state.broadcast()
+    }
+  }
+
+  // A new clipboard selection retires the offer, not an accepted transfer.
+  // Turning sharing off also withdraws consent for a paste already in flight.
+  func revokeCopies() {
+    state.withLock {
+      if sendingPaste { cancelSending = true }
+      if offered != nil {
+        offered = nil
+        replies.append(.offer(0))
+        state.broadcast()
+      }
     }
   }
 
@@ -490,7 +581,8 @@ final class FileTransfer {
   }
 
   // Blocks until the channel closes.
-  func run(_ session: Session, folder: URL, resolveDrop: (CGPoint) -> URL? = { _ in nil }) throws {
+  func run(_ session: Session, folder: URL, journal: URL? = nil,
+           resolveDrop: (CGPoint) -> URL? = { _ in nil }) throws {
     // A slow disk on the other end can pause a large file for a while.
     try session.wire.writeTimeout(seconds: 60)
     var receiver = TransferReceiver(folder)
@@ -546,15 +638,15 @@ final class FileTransfer {
           cancelReceiving = pending.cancelled
           return pending.folder
         }
-        receiver = TransferReceiver(destination, targeted: true)
+        receiver = TransferReceiver(destination, targeted: true, journal: journal)
         try receive(.begin(total: total, label: label), with: receiver)
       case .drop(let point, let total, let label):
         guard receiver.idle else { throw Fault.invalid }
-        receiver = TransferReceiver(resolveDrop(point) ?? folder, targeted: true)
+        receiver = TransferReceiver(resolveDrop(point) ?? folder, targeted: true, journal: journal)
         try receive(.begin(total: total, label: label), with: receiver)
       case .begin:
         guard receiver.idle else { throw Fault.invalid }
-        receiver = TransferReceiver(folder)
+        receiver = TransferReceiver(folder, journal: journal)
         try receive(record, with: receiver)
       case .done, .failed, .cancelled:
         try state.withLock {
@@ -583,7 +675,7 @@ final class FileTransfer {
     }
     switch result?.reply {
     case .done: finished(.received(label, result?.saved ?? []))
-    case .failed(let reason): finished(cancelled ? .cancelled : .failed(reason, sending: false))
+    case .failed(let reason): finished(cancelled ? .cancelled : .failed(receiver.localFailure ?? reason, sending: false))
     case .cancelled: finished(.cancelled)
     default: break
     }
@@ -606,6 +698,7 @@ final class FileTransfer {
       let job = id == nil ? jobs.removeFirst() : nil
       answer = nil
       cancelSending = false
+      sendingPaste = id != nil
       let label = job.map { $0.urls.count == 1 ? $0.urls[0].lastPathComponent : "\($0.urls.count) items" }
       _outgoing = Activity(label: label ?? "copied files")
       state.unlock()
@@ -638,14 +731,14 @@ final class FileTransfer {
 
   // Nil if the channel closed first. The reader reports that.
   private func deliver(_ urls: [URL], _ session: Session, paste: UInt64?, drop: Drop?) throws -> Outcome? {
+    var begun = false
     func check() throws {
       try state.withLock {
         if closed { throw Fault.closed }
         if answer != nil { throw Rejected() }
-        if cancelSending || (paste != nil && offered?.id != paste) { throw Cancelled() }
+        if cancelSending || (!begun && paste != nil && offered?.id != paste) { throw Cancelled() }
       }
     }
-    var begun = false
     var label = ""
     do {
       let manifest = try TransferManifest(urls, check: check)
