@@ -23,6 +23,19 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
   private var fellBack = false
   private var pixelWidth: Int
   private var pixelHeight: Int
+  // Keep the viewer's target across workspace scale changes. A smaller
+  // backing surface limits the current capture, not the next one.
+  private var requestedSize: DesktopExtent?
+  private var backingWidth: Int?
+  private var resizing = false
+  private var cursorTimer: Timer?
+  private var sentCursor = CursorShape.arrow
+  private var cursorPending = false
+  private var lastPointer = 0.0
+  // Only the serial sender advances the wire geometry. An old capture may
+  // still be encoding when the next capture configuration takes effect.
+  private var encodedSize: DesktopExtent
+  private var startedTransmission = false
   private var stream: SCStream?
   private lazy var legacy = Encoder()
   private var tiles: TileEncoder?
@@ -40,6 +53,14 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
   private let captureRate = FrameRate("Capture")
   private let transmitRate = FrameRate("Encode and send")
   private let roundTrip = FrameRate("Capture to decode reply")
+
+  func statistics(at time: TimeInterval) -> ConnectionStats {
+    ConnectionStats(role: .host, width: pixelWidth, height: pixelHeight,
+      localRefresh: display == 0 ? nil : CGDisplayCopyDisplayMode(display)?.refreshRate,
+      control: controlEnabled,
+      tiled: session.tileRate != nil, video: transmitRate.totals, feedback: roundTrip.totals,
+      tcpMilliseconds: session.wire.tcpRoundTrip, time: time)
+  }
   let captureQueue = DispatchQueue(label: "capture", qos: .userInteractive)
   private var packed: UnsafeMutableRawPointer?
   init(session: Session, control: Bool) {
@@ -48,6 +69,8 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     scale = VirtualScale.preference(for: extent)
     pixelWidth = extent.w
     pixelHeight = extent.h
+    encodedSize = extent
+    requestedSize = session.liveMac ? extent : nil
     controlEnabled = control
     mailbox = CaptureMailbox(limited: session.tileRate != nil)
     if session.nativeDisplay {
@@ -67,6 +90,35 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     beginCapture()
     DispatchQueue.global(qos: .userInteractive).async { self.inputs() }
+  }
+
+  private func trackCursor() {
+    lastPointer = FrameRate.time
+    guard cursorTimer == nil else { return }
+    let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.sampleCursor() }
+    RunLoop.main.add(timer, forMode: .common)
+    cursorTimer = timer
+  }
+
+  private func sampleCursor() {
+    if cursorTimer != nil && FrameRate.time - lastPointer >= 2 {
+      cursorTimer?.invalidate()
+      cursorTimer = nil
+    }
+    guard !cursorPending, lastPointer > 0, mailbox.readyForInput,
+      !Controller.shared.sleeping, !Controller.shared.sessionInactive,
+      viewerActivity.reportedAway != true else { return }
+    let inside = CGEvent(source: nil).map { CGDisplayBounds(display).contains($0.location) } ?? false
+    let shape: CursorShape = inside ? .current() : .arrow
+    guard shape != sentCursor else { return }
+    cursorPending = true
+    sender.async {
+      do { try self.session.send(shape.packet) } catch { self.session.wire.stop() }
+      DispatchQueue.main.async {
+        self.sentCursor = shape
+        self.cursorPending = false
+      }
+    }
   }
 
   private func beginCapture(coalesce: Bool = false) {
@@ -114,6 +166,9 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
   }
 
   func checkCapture() {
+    // A stationary pointer can change shape as content moves underneath it.
+    // Use the existing 300 ms tick while idle rather than a permanent 30 Hz timer.
+    if cursorTimer == nil && lastPointer > 0 { sampleCursor() }
     let now = FrameRate.time
     guard !session.nativeDisplay, !Controller.shared.sleeping else { return }
     if stream != nil, layout.needsCheck(at: now), let screens = DisplayLayout.active() {
@@ -130,6 +185,11 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
         return
       }
       layout.record(screens)
+    }
+    if let request = requestedSize, let stream, !resizing, mailbox.readyForInput,
+      !control.hasHeldInput, !Controller.shared.sessionInactive {
+      let size = request.limitedToBacking(backingWidth)
+      if size.w != pixelWidth || size.h != pixelHeight { resize(size, stream: stream) }
     }
     guard recovery.frameOverdue(at: now) else { return }
     // A capture timeout alone says nothing about mode support. Only fall
@@ -258,8 +318,33 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     return nil
   }
-  @MainActor private func start(_ screen: SCDisplay) async throws {
-    let filter = SCContentFilter(display: screen, excludingWindows: [])
+  // Leave WindowServer and the user's logical workspace alone. Reject late
+  // buffers from the old configuration, but preserve their FIFO ACK credits.
+  private func resize(_ size: DesktopExtent, stream: SCStream) {
+    resizing = true
+    recovery.starting(at: FrameRate.time)
+    let resampled = backingWidth != size.w
+    captureQueue.sync {
+      // This is only an output resample. The logical input coordinate space
+      // is unchanged, so keep accepting keystrokes and finish queued frames.
+      pixelWidth = size.w
+      pixelHeight = size.h
+      firstFrame = true
+      compareAll = true
+      scaled = resampled
+    }
+    captureTask = Task { @MainActor in
+      guard self.stream === stream, !Task.isCancelled else { return }
+      defer { if self.stream === stream { self.resizing = false } }
+      do {
+        try await stream.updateConfiguration(self.configuration())
+      } catch {
+        self.captureFailed(error, current: self.stream === stream && !Task.isCancelled)
+      }
+    }
+  }
+
+  private func configuration() -> SCStreamConfiguration {
     let c = SCStreamConfiguration()
     c.width = pixelWidth
     c.height = pixelHeight
@@ -276,9 +361,19 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     c.minimumFrameInterval = session.nativeDisplay
       ? CMTime(value: 1, timescale: CMTimeScale(session.tileRate ?? 60)) : .zero
     c.queueDepth = session.tileRate == nil ? 3 : 5
-    let stream = SCStream(filter: filter, configuration: c, delegate: self)
+    return c
+  }
+
+  @MainActor private func start(_ screen: SCDisplay) async throws {
+    backingWidth = CGDisplayCopyDisplayMode(display)?.pixelWidth
+    if let size = requestedSize?.limitedToBacking(backingWidth) {
+      pixelWidth = size.w
+      pixelHeight = size.h
+    }
+    let filter = SCContentFilter(display: screen, excludingWindows: [])
+    let stream = SCStream(filter: filter, configuration: configuration(), delegate: self)
     self.stream = stream
-    let resampling = !session.nativeDisplay && CGDisplayCopyDisplayMode(display)?.pixelWidth != pixelWidth
+    let resampling = !session.nativeDisplay && backingWidth != pixelWidth
     captureQueue.sync {
       captureStream = stream
       scaled = resampling
@@ -325,6 +420,10 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
       return
     }
     if status == .started { compareAll = true }
+    if session.liveMac, let image = sample.imageBuffer,
+      CVPixelBufferGetWidth(image) != pixelWidth || CVPixelBufferGetHeight(image) != pixelHeight {
+      return
+    }
     guard status == .complete || status == .started, sample.isValid, let b = sample.imageBuffer,
       CVPixelBufferGetWidth(b) == pixelWidth, CVPixelBufferGetHeight(b) == pixelHeight,
       CVPixelBufferGetPixelFormatType(b) == kCVPixelFormatType_32BGRA
@@ -379,9 +478,11 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     sender.async { [weak self] in
       guard let self else { return }
       do {
-        while let update = self.mailbox.take() {
-          try autoreleasepool { try self.transmit(update) }
-        }
+        guard let update = self.mailbox.take() else { return }
+        try autoreleasepool { try self.transmit(update) }
+        // Yield between complete frames. The mailbox keeps the writer slot
+        // until the next take, so cursor records cannot starve or split tiles.
+        self.scheduleSend()
       } catch {
         self.mailbox.stop()
         report(self.session, error.localizedDescription)
@@ -389,9 +490,23 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     }
   }
 
+  private func beginTransmission() -> Bool {
+    if !startedTransmission { startedTransmission = mailbox.beginTransmission() }
+    return startedTransmission
+  }
+
   private func transmit(_ update: CaptureMailbox<CVPixelBuffer>.Update) throws {
     let start = FrameRate.time
     let image = update.image
+    let pixelWidth = CVPixelBufferGetWidth(image), pixelHeight = CVPixelBufferGetHeight(image)
+    if session.liveMac, pixelWidth != encodedSize.w || pixelHeight != encodedSize.h {
+      guard let next = DesktopExtent.fittingMacWindow(CGSize(width: pixelWidth, height: pixelHeight)),
+        next.w == pixelWidth, next.h == pixelHeight else { throw Fault.invalid }
+      reference = nil
+      tiles = nil
+      try session.send(next.header)
+      encodedSize = next
+    }
     guard session.tileRate != nil else {
       let packet = try image.withPixels(pixelWidth, pixelHeight) { src -> Data in
         guard let base = src.pixels else { throw Fault.invalid }
@@ -403,6 +518,7 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         return legacy.encode(buffer)
       }
+      guard beginTransmission() else { return }
       try session.send(packet)
       mailbox.legacySent(update)
       transmitRate.mark(size: packet.count, started: start)
@@ -421,6 +537,7 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     // Unlock both IOSurfaces before any blocking I/O. Only successfully
     // encoded images become references. A send error tears down the session.
     reference = image
+    guard beginTransmission() else { return }
     try session.sendFrame(packet)
     transmitRate.mark(size: packet.count, started: start)
   }
@@ -443,6 +560,11 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
           }
           continue
         }
+        if session.liveMac && packet.starts(with: "SIZE".utf8) {
+          let size = try DesktopExtent(macHeader: packet)
+          DispatchQueue.main.sync { self.requestedSize = size }
+          continue
+        }
         guard controlEnabled else { continue }
         let m = try decoder.decode(Input.self, from: packet)
         guard m.valid else { throw Fault.invalid }
@@ -452,6 +574,10 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
             self.mailbox.readyForInput, AXIsProcessTrusted(),
             CGDisplayIsActive(self.display) != 0
           else { return }
+          if self.session.tileRate != nil, self.session.liveMac || m.cursorShapes == true,
+            [.move, .down, .drag, .up].contains(m.kind) {
+            self.trackCursor()
+          }
           self.control.apply(m, to: CGDisplayBounds(self.display))
         }
       }
@@ -464,6 +590,7 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
   private func stopCapture() {
     captureTask?.cancel()
     captureTask = nil
+    resizing = false
     recovery.receivedFrame()
     releaseInput()
     captureQueue.sync { captureStream = nil }
@@ -473,6 +600,8 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     old?.stopCapture(completionHandler: nil)
   }
   @discardableResult func stop(keepDisplay: Bool = false) -> Bool {
+    cursorTimer?.invalidate()
+    cursorTimer = nil
     mailbox.stop()
     session.wire.stop()
     stopCapture()
@@ -482,6 +611,7 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
       || mainDisplay.restore(virtual: display, current: CGMainDisplayID())
     let retain = keepDisplay && restored && !session.nativeDisplay
     if !retain { releaseDisplay() }
+    DisconnectLock.finish(delivered: mailbox.sharedFrame, active: !Controller.shared.sessionInactive)
     return retain
   }
 }

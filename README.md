@@ -81,6 +81,22 @@ The [Linux guide](linux/README.md) covers network setup, firewall rules and the 
 > [!IMPORTANT]
 > Only pair with a computer you trust, over a cable you trust. A paired computer can reconnect without asking again. Tidalock remembers one computer at a time, so choose **Forget Computer…** before pairing with another.
 
+## Switch between computers from the Mac viewer (beta)
+
+For features marked **beta**, install [v0.11.0-beta.1](https://github.com/amebalabs/tidalock/releases/tag/v0.11.0-beta.1) on both computers. On Omarchy, use the [beta source archive](https://github.com/amebalabs/tidalock/archive/refs/tags/v0.11.0-beta.1.tar.gz) instead of the stable source above.
+
+In **Settings… → Keyboard & Gestures**, choose **Switch to and from Remote Desktop**. Pick ⌃⌥Space, ⌃⇧Space or ⌥⌘Return. The shortcut is off by default and only registered while a remote desktop is connected.
+
+Press it from a local app to focus the viewer. Press it again to return to that app without closing the connection or leaving full screen. This also works when sending keyboard shortcuts to Omarchy. If the shortcut is unavailable, choose a different combination.
+
+## Inspect a connection (beta)
+
+While viewing or sharing, choose **Window → Connection Inspector** on the Mac, or use the Tidalock menu bar icon. **Copy Report** puts the current readings and app version on the local clipboard. Tidalock won’t sync the report. It leaves out computer names, addresses, pairing details, clipboard contents and input.
+
+- **Stream** is the picture size in pixels. **Local display mode** is the Mac’s configured refresh rate, not the number of frames delivered. A still desktop can show 0 fps. **Video payload** excludes audio, file transfers and protocol overhead.
+- **Decoded** counts frames received and decoded. **Presented** counts distinct frames shown by Metal. Skipped frames include those replaced while the viewer was hidden or busy, not just playback problems.
+- **TCP round trip** is the operating system’s smoothed transport estimate. **Decode to presentation** runs from when the decoded image is ready until Metal presents it. When sharing a tiled stream, **Capture to decode ACK** ends when the viewer’s acknowledgment returns. None measures end-to-end input lag. A dash means there’s no sample.
+
 ## Mac-to-Mac display and controls
 
 Open Settings with **⌘,** or from the Tidalock icon in the menu bar. The icon shows what Tidalock is doing; point at it for details. Display size is set on the Mac being shared. Shortcuts and swipes are set on the Mac you’re sitting at.
@@ -96,10 +112,12 @@ Turn on **Use Tidalock as main display** to put the menu bar and new windows on 
 
 - Tidalock uses the 4K stream when both Macs support it and your viewing display renders at 3840 × 2160. Otherwise it uses 5K.
 - **Native 2×** is **Larger Text** (1920 × 1080) on 4K and **Default** (2560 × 1440) on 5K.
-- Each stream remembers its own size. If you change the viewing display, reconnect to update the resolution.
+- Each stream remembers its own workspace size. With the beta on both Macs, **Window → Connection Inspector → Stream resolution** changes the transmitted pixels without rearranging the shared Mac’s windows. **Match Display** targets 4K or 5K without upscaling beyond the shared workspace’s backing pixels, **Match Window** fits the 16:9 picture to the viewer, and **Keep Current** stops automatic changes. With older peers, reconnect to change the stream resolution.
 - If a size isn’t available, Tidalock tries Default. If you change the display yourself, your choice stays for that session. Mirrored displays are left alone.
 
 </details>
+
+When controlling a Mac with the beta on both computers, the pointer moves locally and follows common Mac cursor shapes, including the text cursor and resize arrows. Custom shapes fall back to an arrow. View-only sessions show the pointer in the video.
 
 ### Use shortcuts and swipes
 
@@ -173,6 +191,8 @@ The Tidalock icon in your menu bar turns into a microphone while you’re sendin
 
 On the Secondary Mac, turn on **Keep Awake on External Power** in **Settings… → General** or from the menu bar icon. While it’s plugged in and ready to share, it won’t go to sleep on its own.
 
+On the shared Mac, **Lock This Mac on Disconnect** (beta, off by default) requests a screen lock when a desktop session ends after streaming starts, including Pause and Quit. It applies to the active console user only. The command depends on a private macOS login framework and may be unavailable on some versions. Keep your normal automatic lock policy in place.
+
 Tidalock can’t reach a Mac that’s fully asleep, and it can’t sign in or unlock one for you. Closing a MacBook’s lid can still put it to sleep.
 
 <details>
@@ -189,6 +209,14 @@ Pausing, quitting or switching to battery turns this off for the time being. **F
 ### Use Omarchy without a monitor
 
 Pair the computers and leave Omarchy logged in. With no monitor connected to the PC, choose **View Omarchy** or **Control Omarchy** from the Mac’s menu. Tidalock creates a virtual display that matches the Mac screen you’re viewing it on. Full screen gives you the closest pixel match.
+
+In the Mac’s **Connection Inspector** (beta), choose a resolution for this session:
+
+- **Match Display** follows the screen the viewer is on (default).
+- **Match Window** updates the virtual desktop after you finish resizing the viewer. Changing the desktop size can move windows on Omarchy.
+- **Keep Current** stops requesting changes, even if you move the viewer to another screen.
+
+These controls need an adaptive Omarchy peer. They don’t change a physical monitor or a Mac-to-Mac stream.
 
 Your windows and workspaces stay put when you disconnect. If you plug in a monitor, Tidalock shares that instead. It can’t sign in to the PC or unlock it.
 
@@ -242,11 +270,32 @@ Both are off until you turn them on in **Settings… → Clipboard & Files**. Wi
 
 ### Copy and paste text
 
-Turn on **Share Clipboard**, copy text on either computer and paste it on the other. Only plain text up to 8 MB is shared, and only what you copy while the computers are connected.
+Turn on **Share Clipboard**, copy text on either computer and paste it on the other. Tidalock shares plain text up to 8 MB and only sends what you copy while the computers are connected.
+
+Choose **Pause Text & Image Sharing** in the Tidalock menu to stop both directions temporarily (beta). Choose **Resume Text & Image Sharing** to start again. File transfers and copied-file offers are separate.
 
 The first time, macOS may ask whether Tidalock can paste from other apps. To stop it asking for every copy, allow Tidalock in **System Settings → Privacy & Security → Paste from Other Apps**.
 
 Text that a password manager marks as private isn’t sent. Not every app marks its passwords, so turn sharing off if that matters to you.
+
+### Copy screenshots and images (beta)
+
+In the Mac viewer, choose **Window → Copy Remote Screenshot** or use the Tidalock menu bar icon. This copies the full remote picture to your Mac at the stream’s original resolution, without the viewer’s controls or borders. It works in view-only mode and doesn’t require clipboard sharing.
+
+To share images, turn on **Share Clipboard** and **Include Images** in **Settings… → Clipboard & Files** on both Macs, or just on the Mac for Omarchy. Both computers need a version that supports images. Older versions still share text only.
+
+Tidalock shares still PNG images and converts TIFF copies on the Mac to PNG. Tidalock prefers editable text to an image preview. On Mac, a copied image with its source URL is shared as an image. The limit is 32 MB encoded, 8192 pixels per side and 33,554,432 pixels total. To send an image file from Finder, use file transfer instead.
+
+### Paste copied files (beta)
+
+Turn on **Transfer Files** on both Macs, or just on the Mac for Omarchy. Also turn on **Share Copied Files** on the source Mac, or on the Mac for either direction with Omarchy. It’s off by default and independent of text and image sharing. Both computers need a version that supports file paste.
+
+1. While connected, select files or folders in Finder and press **⌘C**, or copy local files in a Wayland file manager that offers `text/uri-list` on Omarchy.
+2. On the other computer, choose where to paste:
+   - **Mac:** Right-click one destination folder in Finder and choose **Paste Here with Tidalock** under Services or Quick Actions. Or choose **Paste Files from Other Mac…** or **Paste Files from Omarchy…** from the Tidalock menu and select a folder.
+   - **Omarchy:** Run `tidalock --paste` in the destination directory, or `tidalock --paste ~/Documents`.
+
+Copying sends only a notice, not names, paths or contents. The paired computer can request those files until you copy something else, disable sharing or disconnect. The transfer reads the files at paste time. Once the transfer starts, copying something else won’t interrupt it. Turning off sharing or cancelling the transfer still stops it. You can paste again to retry. Existing files are never replaced. Finder’s ordinary **⌘V** still uses the local clipboard.
 
 ### Send files
 
@@ -256,9 +305,9 @@ Turn on **Transfer Files**, then:
 - **From either Mac:** right-click files or folders in Finder and choose **Send with Tidalock**, or choose **Send Files…** from the Tidalock menu. Finder may put it under **Services** or **Quick Actions**.
 - **From Omarchy:** run `tidalock --send FILE...` in a terminal.
 
-They arrive in the other computer’s **Downloads** folder, wherever you drop them. Nothing is replaced: a second `photo.jpg` becomes `photo 2.jpg`. A file only appears once all of it has arrived. If the connection drops, send it again, because transfers don’t resume.
+Files go to **Downloads** by default. With the beta on both Macs, the receiving Mac can enable **Allow Option-drops into Finder folders on this Mac** in **Settings… → Clipboard & Files**. While controlling that Mac, hold Option and drop onto a visible Finder folder or window. The shared Mac uses Accessibility to identify the folder locally. Queued drops, slow selections and unrecognized targets go to Downloads instead. Nothing is replaced: a second `photo.jpg` becomes `photo 2.jpg`. A file only appears once all of it has arrived. If the connection drops, send it again, because transfers don’t resume.
 
-Copying files and pasting them on the other computer isn’t supported. Finder tags and other extended attributes aren’t sent.
+Neither Send nor Paste transfers Finder tags or other extended attributes.
 
 ## Privacy and security
 
@@ -287,7 +336,11 @@ The Mac app shares its Keychain pairing with Direct Screen Sharing. Forgetting i
 
 </details>
 
+For a local motion workload, recording analysis and opt-in frame timing logs, see [Benchmarks](Benchmarks/README.md).
+
 ## Build on macOS
+
+See the [roadmap](ROADMAP.md) for planned work.
 
 With the Xcode Command Line Tools installed, run:
 

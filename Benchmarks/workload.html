@@ -1,0 +1,74 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tidalock / Motion register</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #102633 }
+  canvas { display: block; width: 100vw; height: 100vh }
+</style>
+<canvas width="1920" height="1080" aria-label="Motion register with scrolling log and simulated window drag"></canvas>
+<script>
+'use strict';
+const canvas = document.querySelector('canvas');
+const ctx = canvas.getContext('2d', {alpha: false});
+const hz = location.hash === '#120' ? 120 : 60;
+let flash = false;
+canvas.onpointerdown = () => { flash = !flash; };
+const ink = '#102633', paper = '#ebf1dc', mint = '#73e1bd', coral = '#ff835c';
+function box(color, ...rect) {
+  ctx.fillStyle = color;
+  ctx.fillRect(...rect);
+}
+function label(color, size, text, x, y) {
+  ctx.fillStyle = color;
+  ctx.font = `bold ${size}px Menlo, 'DejaVu Sans Mono', monospace`;
+  ctx.fillText(text, x, y);
+}
+function draw(id) {
+  box(ink, 0, 0, 1920, 1080);
+  // 48 cells: sync, 20-bit tick, inverted tick. Analyzer reads at 5% height.
+  const bits = id.toString(2).padStart(20, '0');
+  const marker = '10110010' + bits + ((2**20 - 1) ^ id).toString(2).padStart(20, '0');
+  for (let i = 0; i < marker.length; i++) box(marker[i] === '1' ? '#fff' : '#000', i*40, 0, 40, 108);
+  label(mint, 36, `TIDALOCK   /   MOTION REGISTER                    ${hz} Hz`, 52, 181);
+  box(flash ? '#fff' : '#000', 1450, 120, 420, 170);
+  label(flash ? '#000' : '#fff', 26, 'CLICK RESPONSE', 1550, 212);
+  label(paper, 68, bits.padStart(22, ' ') + '  /  ' + String(id).padStart(7, '0'), 18, 274);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 320, 1920, 760);
+  ctx.clip();
+  for (let i = 0; i < 18; i++) {
+    const n = Math.floor(id/12) + i;
+    const y = 360 + i*48 - (id%12)*4;
+    label(i%4 ? paper : mint, 25, `${String(n).padStart(6, '0')}    station ${n%8}    depth ${n*17%997} m    salinity ${30+n%6} ppt`, 56, y);
+    box(mint, 960, y-18, 70 + n*137%820, 14);
+  }
+  ctx.restore();
+  const t = id*Math.PI/180;
+  ctx.save();
+  ctx.translate(Math.round(575 + 520*Math.sin(t)), Math.round(479 + 152*Math.sin(2*t)));
+  box('#07151d', 16, 16, 770, 404);
+  box(paper, 0, 0, 770, 404);
+  box(coral, 0, 0, 770, 64);
+  label(ink, 28, 'DRAG  /  TIDE TRACE', 24, 42);
+  label(ink, 46, '↖', 484, 58);
+  for (let i = 0; i < 88; i++) box(ink, 34+i*8, 230+90*Math.sin(i/10-t), 6, 20);
+  ctx.restore();
+}
+let start, last = -1;
+function frame(now) {
+  start ??= now;
+  const tick = Math.round((now-start)*hz/1000);
+  if (tick !== last) draw(tick % 2**20);
+  last = tick;
+  requestAnimationFrame(frame);
+}
+// A static reference eliminates timing differences between screenshots.
+if (location.hash === '#text') {
+  box(ink, 0, 0, 1920, 1080);
+  for (let i = 0; i < 20; i++) {
+    const size = 10 + i;
+    label(i%2 ? mint : paper, size, `${size}px    Il1|  O0Q  rn m  /\\  []{}    const meter = samples[i] ?? 0.125;    0123456789`, 48, 52 + i*51);
+  }
+} else requestAnimationFrame(frame);
+</script>

@@ -76,10 +76,14 @@ enum Microphone {
     }
   }
 
+  static func sourceUID(_ selection: String?, system: @autoclosure () -> String?) -> String? {
+    guard let uid = selection ?? system(), uid != inputUID else { return nil }
+    return uid
+  }
+
   static func source(_ selection: String?) -> AVCaptureDevice? {
-    guard let uid = selection ?? defaultInputUID else { return nil }
-    guard uid != inputUID else { return nil }
-    return discovery().devices.first { $0.uniqueID == uid }
+    guard let uid = sourceUID(selection, system: defaultInputUID) else { return nil }
+    return discovery().devices.first { $0.uniqueID == uid && $0.isConnected }
   }
 }
 
@@ -127,6 +131,8 @@ final class MicrophoneCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDel
   private let callbacks = DispatchQueue(label: "microphone.capture", qos: .userInitiated)
 
   init(_ queue: PCMQueue) { self.queue = queue }
+
+  var isRunning: Bool { session.isRunning }
 
   func start(_ device: AVCaptureDevice) throws {
     let input = try AVCaptureDeviceInput(device: device)

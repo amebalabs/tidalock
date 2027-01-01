@@ -18,6 +18,26 @@ struct DesktopExtent: Equatable {
   static let fourK = DesktopExtent(w: 3840, h: 2160)
   static let fiveK = DesktopExtent(w: 5120, h: 2880)
   private init(w: Int, h: Int) { self.w = w; self.h = h }
+  var header: Data {
+    Data("SIZE".utf8) + Data([UInt8(w >> 8), UInt8(w & 255), UInt8(h >> 8), UInt8(h & 255)])
+  }
+  // The Mac tile encoder has a fixed 5K ceiling. Keep the workspace aspect
+  // and an integral 16:9 image; only the capture surface changes size.
+  static func fittingMacWindow(_ size: CGSize) -> Self? {
+    guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
+    let units = Int(max(40, min(320, size.width / 16, size.height / 9)))
+    return Self(w: units * 16, h: units * 9)
+  }
+  // The negotiated stream size can differ from the workspace backing size.
+  // Leave upscaling to the viewer instead of sending interpolated pixels.
+  func limitedToBacking(_ pixels: Int?) -> Self {
+    guard let pixels, pixels >= 640, pixels < w else { return self }
+    return Self(w: pixels / 16 * 16, h: pixels / 16 * 9)
+  }
+  init(macHeader data: Data) throws {
+    try self.init(header: data)
+    guard (640...5120).contains(w), w * 9 == h * 16 else { throw Fault.invalid }
+  }
   init(header: Data) throws {
     guard header.count == 8, header.starts(with: "SIZE".utf8) else { throw Fault.invalid }
     let bytes = [UInt8](header)
@@ -245,10 +265,11 @@ final class Session {
   private(set) var tileRate: Int?
   private(set) var virtualExtent = DesktopExtent.fiveK
   private(set) var nativeDisplay = false
+  private(set) var liveMac = false
   private(set) var reverseControl: Bool?
   init(
     _ wire: Wire, identity: Curve25519.KeyAgreement.PrivateKey, peer: Data, host: Bool,
-    offerRate: Int? = nil, offer4K: Bool = false, menu: Bool = false, boundTo video: Session? = nil,
+    offerRate: Int? = nil, offer4K: Bool = false, offerLiveMac: Bool = false, menu: Bool = false, boundTo video: Session? = nil,
     channel: SideChannel = .system
   ) throws {
     self.wire = wire
@@ -279,7 +300,10 @@ final class Session {
     // can change the virtual stream size. Discovery alone never selects it.
     let tiles = Data("TIL1".utf8)
     let uhd = Data("UHD1".utf8)
-    let magic = offer4K ? uhd : tiles
+    // These offers retain the initial 4K/5K choice but also permit SIZE
+    // and CURS records between frames. Never infer support from UDP alone.
+    let mac = Data("MAC1".utf8), mac4K = Data("MAC4".utf8)
+    let magic = offerLiveMac ? (offer4K ? mac4K : mac) : (offer4K ? uhd : tiles)
     let offer = offerRate.map { UInt8(min(120, max(60, $0))) }
     try send(offer.map { magic + Data([$0]) } ?? legacy)
     let answer = try receive(limit: 5, allowIdle: false)
@@ -294,12 +318,14 @@ final class Session {
       tileRate = Int(offer)
       reverseControl = control == 1
     } else if answer != legacy {
-      let accepts4K = answer.starts(with: uhd)
-      guard answer.count == 5, accepts4K || answer.starts(with: tiles), let rate = answer.last,
+      let supportsLive = answer.starts(with: mac) || answer.starts(with: mac4K)
+      let accepts4K = answer.starts(with: uhd) || answer.starts(with: mac4K)
+      guard answer.count == 5, supportsLive || accepts4K || answer.starts(with: tiles), let rate = answer.last,
         (60...120).contains(rate)
       else { throw Fault.invalid }
       if let offer {
         tileRate = Int(min(offer, rate))
+        liveMac = offerLiveMac && supportsLive
         if offer4K && accepts4K { virtualExtent = .fourK }
       }
     }

@@ -120,6 +120,7 @@ impl Input {
                     m["button"] = json!(b);
                     "drag"
                 } else {
+                    m["cursorShapes"] = json!(true);
                     "move"
                 }
             }
@@ -173,4 +174,25 @@ impl Input {
         self.x = (x as f64 / self.extent.0 as f64).clamp(0., 1.);
         self.y = (y as f64 / self.extent.1 as f64).clamp(0., 1.);
     }
+}
+
+#[test]
+fn only_ordinary_motion_opts_into_cursor_shapes() {
+    let mut input = Input::new((100, 100));
+    let motion = |buttons| Event::MouseMotion {
+        timestamp: 0,
+        window_id: 1,
+        which: 0,
+        mousestate: sdl2::mouse::MouseState::from_sdl_state(buttons),
+        x: 50,
+        y: 25,
+        xrel: 1,
+        yrel: 0,
+    };
+    let moved = input.translate(&motion(0)).unwrap();
+    assert_eq!(moved["kind"], "move");
+    assert_eq!(moved["cursorShapes"], true);
+    let dragged = input.translate(&motion(1)).unwrap();
+    assert_eq!(dragged["kind"], "drag");
+    assert!(dragged.get("cursorShapes").is_none());
 }

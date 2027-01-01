@@ -156,6 +156,8 @@ final class AudioPane: SettingsPane {
 
 final class KeyboardPane: SettingsPane {
   private unowned let app: Controller
+  private let switching = NSPopUpButton(frame: .zero, pullsDown: false)
+  private lazy var switchingNote = note()
   private let shortcuts = NSButton(
     checkboxWithTitle: "Send System Shortcuts to Remote Mac", target: nil, action: nil)
   private let swipes = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -187,6 +189,12 @@ final class KeyboardPane: SettingsPane {
       control.target = self
       control.action = action
     }
+    bind(switching, #selector(selectSwitchShortcut))
+    switching.addItems(withTitles: ViewerShortcut.Choice.allCases.map(\.title))
+    switching.setAccessibilityLabel("Switch to and from Remote Desktop")
+    let switchRow = NSStackView(views: [NSTextField(labelWithString: "Switch to and from Remote Desktop:"), switching])
+    content.addArrangedSubview(switchRow)
+    content.addArrangedSubview(switchingNote)
     bind(shortcuts, #selector(toggleShortcuts))
     bind(swipes, #selector(selectSwipes))
     bind(passthrough, #selector(togglePassthrough))
@@ -218,6 +226,10 @@ final class KeyboardPane: SettingsPane {
     let defaults = UserDefaults.standard
     let main = app.role == .main
     let secondary = app.role == .secondary
+    switching.selectItem(at: ViewerShortcut.Choice.selected(in: defaults).rawValue)
+    switchingNote.stringValue = app.viewerShortcut.unavailable
+      ? "This shortcut is unavailable. Choose another combination."
+      : "While connected, switch between the viewer and your last local app."
     let mode = SwipeMode.selected(in: defaults)
     shortcuts.state = defaults.forwardSystemShortcuts ? .on : .off
     swipes.selectItem(withTitle: mode.rawValue)
@@ -249,6 +261,11 @@ final class KeyboardPane: SettingsPane {
   private func changed() {
     app.viewer?.updateShortcuts()
     app.settings?.refresh()
+  }
+  @objc private func selectSwitchShortcut() {
+    UserDefaults.standard.set(switching.indexOfSelectedItem, forKey: ViewerShortcut.Choice.preference)
+    app.updateViewerShortcut()
+    refresh()
   }
   @objc private func toggleShortcuts() {
     UserDefaults.standard.forwardSystemShortcuts = shortcuts.state == .on

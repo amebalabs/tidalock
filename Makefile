@@ -2,7 +2,7 @@ SHELL := /bin/bash
 export MACOSX_DEPLOYMENT_TARGET = 14.0
 APP := build/bundle
 SPARKLE := -F build/sparkle -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks
-CORE := Sources/Audio.swift Sources/Microphone.swift Sources/Pairing.swift Sources/Role.swift Sources/Clipboard.swift Sources/Transfer.swift Sources/Discovery.swift Sources/Transport.swift Sources/Frames.swift Sources/ScreenTiles.swift Sources/Input.swift Sources/Karabiner.swift Sources/DesktopSwipe.swift Sources/Maintenance.swift Sources/VirtualScale.swift Sources/ScalePicker.swift Sources/SettingsWindow.swift Sources/DockIcon.swift Sources/StatusIcon.swift Sources/MainDisplay.swift Sources/DisplayRecovery.swift Sources/SharingPower.swift
+CORE := Sources/Audio.swift Sources/Microphone.swift Sources/Pairing.swift Sources/Role.swift Sources/Clipboard.swift Sources/ClipboardImage.swift Sources/Transfer.swift Sources/Discovery.swift Sources/Transport.swift Sources/Frames.swift Sources/ScreenTiles.swift Sources/Input.swift Sources/Karabiner.swift Sources/DesktopSwipe.swift Sources/Maintenance.swift Sources/VirtualScale.swift Sources/ScalePicker.swift Sources/SettingsWindow.swift Sources/DockIcon.swift Sources/StatusIcon.swift Sources/MainDisplay.swift Sources/DisplayRecovery.swift Sources/SharingPower.swift
 .PHONY: all test clean
 all: build/app.stamp
 
@@ -66,9 +66,10 @@ build/DriverTests: Tests/DriverTests.c Makefile
 	@mkdir -p build
 	clang -target arm64-apple-macos14.0 -Wall -Wextra -O2 -framework CoreFoundation $< -o $@
 
-build/Tests: build/AudioRing.o build/Tiles.o $(CORE) Tests/*.swift
+TEST_SOURCES := $(CORE) Sources/Presentation.swift Sources/Performance.swift Sources/ViewerShortcut.swift Sources/ConnectionStats.swift Sources/ViewerResolution.swift Sources/CursorShape.swift Sources/DisconnectLock.swift
+build/Tests: build/AudioRing.o build/Tiles.o $(TEST_SOURCES) Tests/*.swift
 	@mkdir -p build
-	swiftc -target arm64-apple-macos14.0 -swift-version 5 -whole-module-optimization -O -import-objc-header Sources/Virtual.h $(CORE) build/AudioRing.o build/Tiles.o Tests/*.swift -o $@
+	swiftc -target arm64-apple-macos14.0 -swift-version 5 -whole-module-optimization -O -import-objc-header Sources/Virtual.h $(TEST_SOURCES) build/AudioRing.o build/Tiles.o Tests/*.swift -o $@
 
 clean:
 	rm -rf build

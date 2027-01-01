@@ -21,10 +21,39 @@ extension NSMenu {
 extension Controller: NSMenuDelegate, NSMenuItemValidation {
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     switch item.action {
+    case #selector(copyRemoteScreenshot): return screenshotSource != nil
+    case #selector(showInspector): return !waiting && (viewer != nil || host != nil)
     case #selector(choose): return idle && !blocked
     case #selector(forget): return pairing != nil
     case #selector(remoteDesktopAction(_:)): return viewer?.canSendDesktopAction == true
     default: return true
+    }
+  }
+
+  private var screenshotSource: Presenter? {
+    guard !copyingScreenshot, !waiting, !sleeping, !sessionInactive, !hiddenViewer,
+      let viewer, viewer.win.isVisible, !viewer.win.isMiniaturized,
+      let presenter = viewer.surface.presenter, presenter.hasFrame else { return nil }
+    return presenter
+  }
+
+  @objc func copyRemoteScreenshot() {
+    guard let presenter = screenshotSource else { return }
+    copyingScreenshot = true
+    let count = NSPasteboard.general.changeCount
+    DispatchQueue.global(qos: .userInitiated).async {
+      let png = presenter.screenshot().flatMap(ClipboardImage.png)
+      DispatchQueue.main.async {
+        self.copyingScreenshot = false
+        guard self.screenshotSource === presenter, let surface = self.viewer?.surface else { return }
+        guard let png, ClipboardImage.copy(png, to: .general, replacing: count) else {
+          surface.showScreenshot("Screenshot not copied")
+          return
+        }
+        let tooLarge = self.clipboard.images && png.count > ClipboardImage.limit
+        surface.showScreenshot(tooLarge ? "Screenshot copied locally · Too large to share" : "Screenshot copied")
+        self.clipboard.sendChanges()
+      }
     }
   }
 
@@ -77,6 +106,12 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
     if case .sending = microphone.status {
       add("Stop Sending Microphone", #selector(stopSendingMicrophone))
     }
+    if viewer != nil { add("Copy Remote Screenshot", #selector(copyRemoteScreenshot)) }
+    if !waiting, viewer != nil || host != nil { add("Connection Inspector", #selector(showInspector)) }
+    if clipboard.enabled, pairing != nil {
+      add(clipboard.paused ? "Resume Text & Image Sharing" : "Pause Text & Image Sharing",
+          #selector(toggleClipboardPause))
+    }
     fileItems(menu)
     if pairing != nil {
       add(recovery.paused ? "Resume" : "Pause", #selector(togglePause))
@@ -105,6 +140,11 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
       }
     }
     if role == .secondary, pairing != nil, viewer == nil {
+      let lock = add("Lock This Mac on Disconnect", #selector(toggleDisconnectLock))
+      lock.state = UserDefaults.standard.bool(forKey: DisconnectLock.key) ? .on : .off
+      lock.isEnabled = DisconnectLock.available || lock.state == .on
+      lock.toolTip = DisconnectLock.available ? "Lock this Mac when a shared desktop session ends, including Pause and Quit."
+        : "Screen locking isn’t available on this macOS version."
       let item = add("Keep Awake on External Power", #selector(toggleKeepAwake))
       item.state = UserDefaults.standard.bool(forKey: SharingPower.key) ? .on : .off
       item.toolTip = "Prevent idle sleep while ready to share. Wake the display for a paired virtual desktop."
@@ -114,6 +154,18 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
     menu.addItem(.separator())
     add("Quit Tidalock", #selector(quit))
   }
+  @objc func toggleDisconnectLock() {
+    guard role == .secondary, pairing != nil, viewer == nil else { return }
+    let enabled = UserDefaults.standard.bool(forKey: DisconnectLock.key)
+    guard enabled || DisconnectLock.available else { return }
+    UserDefaults.standard.set(!enabled, forKey: DisconnectLock.key)
+  }
+
+  @objc func toggleClipboardPause() {
+    clipboard.paused.toggle()
+    settings?.refresh()
+  }
+
   @objc func toggleSystemShortcuts() {
     guard let viewer, viewer.controlsMac else { return }
     UserDefaults.standard.forwardSystemShortcuts.toggle()
@@ -248,7 +300,8 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
     }
     for key in [AudioLink.share, AudioLink.play, AudioLink.mute, SharingPower.key,
                 Microphone.send, Microphone.receive, Microphone.selection,
-                ClipboardSync.preference, FilesLink.preference] {
+                ClipboardSync.preference, ClipboardSync.imagesPreference, FilesLink.preference,
+                FilesLink.copyPreference, FilesLink.dropPreference, DisconnectLock.key] {
       UserDefaults.standard.removeObject(forKey: key)
     }
     for binding in DesktopBinding.allCases {
@@ -256,6 +309,7 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
     }
     desktopMenu.reset()
     pairing = nil
+    clipboard.paused = false
     discovery.reset()
     discovery.identity = Curve25519.KeyAgreement.PrivateKey()
     recovery = Recovery()

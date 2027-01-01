@@ -21,6 +21,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use frame::*;
 use sdl2::{
     event::{Event, WindowEvent},
+    mouse::{Cursor, SystemCursor},
     pixels::PixelFormatEnum,
     rect::Rect,
     video::FullscreenType,
@@ -30,6 +31,36 @@ use std::{env, path::PathBuf, sync::mpsc, thread, time::Duration};
 enum Frame {
     Strips(Update),
     Tiles(tiles::Screen),
+    Cursor(SystemCursor),
+}
+
+// Wire IDs from Sources/CursorShape.swift. SDL2 has no drag or menu cursors.
+fn cursor_shape(packet: &[u8]) -> Result<SystemCursor> {
+    let [b'C', b'U', b'R', b'S', id] = packet else {
+        bail!("invalid cursor packet");
+    };
+    Ok(match *id {
+        0 | 12 | 13 | 15 | 17 => SystemCursor::Arrow,
+        1 | 16 => SystemCursor::IBeam,
+        2..=4 => SystemCursor::Hand,
+        5 => SystemCursor::Crosshair,
+        6 | 8 | 9 => SystemCursor::SizeWE,
+        7 | 10 | 11 => SystemCursor::SizeNS,
+        14 => SystemCursor::No,
+        _ => bail!("unknown cursor shape"),
+    })
+}
+
+#[test]
+fn cursor_records() {
+    for id in 0..=17 {
+        assert!(cursor_shape(&[b'C', b'U', b'R', b'S', id]).is_ok());
+    }
+    assert!(matches!(cursor_shape(b"CURS\x01"), Ok(SystemCursor::IBeam)));
+    assert!(matches!(cursor_shape(b"CURS\x0c"), Ok(SystemCursor::Arrow)));
+    for bad in [b"CURS".as_slice(), b"CURS\0\0", b"CURS\x12", b"CURL\0"] {
+        assert!(cursor_shape(bad).is_err());
+    }
 }
 
 fn view(session: wire::Session, windowed: bool) -> Result<()> {
@@ -83,6 +114,11 @@ fn view(session: wire::Session, windowed: bool) -> Result<()> {
         loop {
             let frame = if tiled {
                 rx.tile_packet().and_then(|packet| {
+                    // Cursor records neither borrow the tile reference nor earn an ACK.
+                    if packet.starts_with(b"CURS") {
+                        anyhow::ensure!(control && !first, "unexpected cursor packet");
+                        return cursor_shape(&packet).map(Frame::Cursor);
+                    }
                     let mut dst = match screen.take() {
                         Some(s) => s,
                         None => buffers.recv().context("viewer closed")?,
@@ -107,6 +143,8 @@ fn view(session: wire::Session, windowed: bool) -> Result<()> {
             first = false;
         }
     });
+    // SDL borrows the active cursor until it is replaced.
+    let mut _cursor = None;
     let mut ready = false;
     let mut last = Instant::now();
     let mut away = false;
@@ -180,11 +218,22 @@ fn view(session: wire::Session, windowed: bool) -> Result<()> {
         }
         match frames.try_recv() {
             Ok(frame) => {
-                match frame? {
+                let updated = match frame? {
+                    Frame::Cursor(shape) => {
+                        let cursor = Cursor::from_system(shape)
+                            .or_else(|_| Cursor::from_system(SystemCursor::Arrow))
+                            .ok();
+                        if let Some(c) = &cursor {
+                            c.set();
+                        }
+                        _cursor = cursor;
+                        false
+                    }
                     Frame::Strips(changes) => {
                         for (y, pixels) in changes {
                             texture.update(Rect::new(0, y as i32, WIDTH, ROWS), &pixels, PITCH)?;
                         }
+                        true
                     }
                     Frame::Tiles(screen) => {
                         for rect in &screen.dirty {
@@ -192,14 +241,15 @@ fn view(session: wire::Session, windowed: bool) -> Result<()> {
                             texture.update(*rect, &screen.pixels[start..], pitch)?;
                         }
                         let _ = recycle.send(screen);
+                        true
                     }
-                }
-                if !ready {
+                };
+                if updated && !ready {
                     report_ready();
                     eprintln!("Received first {width}×{height} frame");
                 }
-                ready = true;
-                redraw = true;
+                ready |= updated;
+                redraw |= updated;
             }
             Err(mpsc::TryRecvError::Disconnected) => bail!("receiver stopped"),
             Err(mpsc::TryRecvError::Empty) => {}
@@ -238,6 +288,11 @@ fn run() -> Result<()> {
         }
         match arg.as_str() {
             "--send" => return share::send(args.map(PathBuf::from).collect()),
+            "--paste" => {
+                let folder = args.next().unwrap_or_else(|| ".".into());
+                anyhow::ensure!(args.next().is_none(), "expected one destination folder");
+                return share::paste(PathBuf::from(folder));
+            }
             "--menu-link" => menu = true,
             "--native" => mode = Mode::Native,
             "--virtual" => mode = Mode::Virtual,
@@ -254,7 +309,7 @@ fn run() -> Result<()> {
             "--windowed" => windowed = true,
             "--help" | "-h" => {
                 println!(
-                    "tidalock [--interface thunderbolt0] [--peer IPv4] [--native | --virtual | --reverse | --reverse-view-only] [--windowed] [--hz 60..120 | --legacy]\ntidalock --send FILE...  Send files or folders to the connected Mac\nF11 toggles fullscreen. Close the window to disconnect."
+                    "tidalock [--interface thunderbolt0] [--peer IPv4] [--native | --virtual | --reverse | --reverse-view-only] [--windowed] [--hz 60..120 | --legacy]\ntidalock --send FILE...  Send files or folders to the connected Mac\ntidalock --paste [DIR]  Paste files copied in Finder into DIR (default: current directory)\nF11 toggles fullscreen. Close the window to disconnect."
                 );
                 return Ok(());
             }
@@ -268,6 +323,7 @@ fn run() -> Result<()> {
     if menu {
         return wire::menu(&device, &dir, peer);
     }
+    transfer::recover_incoming(dir.join("incoming"));
     let session = wire::connect(&device, &dir, rate, mode, peer)?;
     if matches!(mode, Mode::Reverse(_)) {
         reverse::share(session)

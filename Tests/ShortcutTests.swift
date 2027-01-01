@@ -9,6 +9,30 @@ func testShortcuts() throws {
   defaults.forwardSystemShortcuts.toggle()
   let reconnected = UserDefaults(suiteName: suite)!
   precondition(!reconnected.forwardSystemShortcuts && reconnected.omarchyPassthrough)
+  typealias Choice = ViewerShortcut.Choice
+  precondition(Choice.selected(in: defaults) == .off)
+  for (choice, key, flags): (Choice, UInt16, NSEvent.ModifierFlags) in [
+    (.controlOptionSpace, 49, [.control, .option]), (.controlShiftSpace, 49, [.control, .shift]),
+    (.commandOptionReturn, 36, [.command, .option]),
+  ] {
+    defaults.set(choice.rawValue, forKey: Choice.preference)
+    precondition(Choice.selected(in: reconnected) == choice)
+    for type in [NSEvent.EventType.keyDown, .keyUp] {
+      func event(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags) -> NSEvent {
+        NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers, timestamp: 0,
+          windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+          isARepeat: false, keyCode: code)!
+      }
+      let chord = event(key, flags.union(.capsLock))
+      precondition(Choice.allCases.filter { $0.matches(chord) } == [choice])
+      precondition(!choice.matches(event(key, flags.union([.command, .control]))))
+      precondition(!choice.matches(event(53, flags))) // Never steal ⌃⌥Esc.
+      precondition(!choice.matches(event(key, [])))
+    }
+  }
+  defaults.set(-1, forKey: Choice.preference)
+  precondition(Choice.selected(in: defaults) == .off)
+  print("PASS opt-in viewer switch bindings, persistence and passthrough conflicts")
   reconnected.forwardSystemShortcuts.toggle()
   precondition(defaults.forwardSystemShortcuts)
 
@@ -72,6 +96,19 @@ func testShortcuts() throws {
   control.release(.zero)
   precondition(events.count == 8 && events.last?.getIntegerValueField(.keyboardEventKeycode) == 56)
   print("PASS focused shortcut routing, 11 key combinations, Command transitions and key releases")
+  events.removeAll()
+  for (kind, button): (Input.Kind, UInt32) in [(.down, 0), (.down, 1), (.drag, 0), (.up, 0), (.drag, 1)] {
+    control.apply(Input(kind: kind, button: button), to: .zero)
+  }
+  control.release(.zero)
+  control.apply(Input(kind: .up, button: 1), to: .zero) // Stale release.
+  control.apply(Input(kind: .down, clicks: 2), to: .zero)
+  control.release(.zero)
+  let numbers = events.map { $0.getIntegerValueField(.mouseEventNumber) }
+  let a = numbers[0], b = numbers[1], c = numbers[6]
+  precondition(numbers == [a, b, a, a, b, b, c, c] && Set([a, b, c]).count == 3)
+  precondition(!numbers.contains(0) && !control.hasHeldInput)
+  print("PASS overlapping mouse presses, drag identity, stale up and forced release")
 }
 
 func testPassthrough() throws {

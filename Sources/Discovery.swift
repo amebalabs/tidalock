@@ -18,6 +18,9 @@ struct Beacon: Codable, Equatable {
   var physicalKeys: Bool? = nil
   var clipboard: Bool? = nil
   var files: Bool? = nil
+  var filePaste: Bool? = nil
+  var fileSource: Bool? = nil
+  var liveMac: Bool? = nil
   var valid: Bool {
     service == "DSS4" && key.count == 32 && !name.isEmpty && name.count <= 64
       && name.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) }
@@ -33,7 +36,7 @@ struct Beacon: Codable, Equatable {
         || name.localizedCaseInsensitiveContains("MacBook") ? "laptopcomputer" : "desktopcomputer")
     return Beacon(
       role: role, ready: ready, service: "DSS4", name: name.isEmpty ? "Mac" : name, model: model,
-      key: key, tiles: 1, desktop: 1, uhd: true)
+      key: key, tiles: 1, desktop: 1, uhd: true, filePaste: true, liveMac: true)
   }
 }
 

@@ -161,6 +161,17 @@ final class CaptureMailbox<Image> {
   private var running = false
   private var generation: UInt64 = 0
   private var delivered = false
+  private var transmissionStarted = false
+  var sharedFrame: Bool { lock.withLock { transmissionStarted } }
+  // A disconnect can lose the first ACK after the viewer has the pixels.
+  // Arm the lock before sending them, without opening the input gate.
+  func beginTransmission() -> Bool {
+    lock.withLock {
+      guard !stopped else { return false }
+      transmissionStarted = true
+      return true
+    }
+  }
   // Only metadata, never surfaces already on the wire.
   private var outstanding: [(capturedAt: TimeInterval, generation: UInt64)] = []
   private var lastProgress: TimeInterval = 0
@@ -184,7 +195,10 @@ final class CaptureMailbox<Image> {
   func legacySent(_ update: Update) {
     lock.lock()
     defer { lock.unlock() }
-    if !limited && update.generation == generation { delivered = true }
+    if !limited {
+      transmissionStarted = true
+      if update.generation == generation { delivered = true }
+    }
   }
   private func schedule() -> Bool {
     guard !running, !stopped, pending != nil, outstanding.count < 2 else { return false }
