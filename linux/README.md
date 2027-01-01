@@ -47,11 +47,11 @@ Reverse requires one Wayland output with wlr-screencopy v3 and 32-bit BGRA or BG
 
 The clipboard needs a compositor with wlr-data-control, such as Hyprland. Copies from the Mac stay available until Tidalock disconnects, or longer if you run a clipboard manager. Copies offering `x-kde-passwordManagerHint` are never sent.
 
-With **Include Images** enabled on the Mac, Tidalock also shares still images offered as `image/png` (unreleased). Both ends must support images. File selections, including image files, still use file transfer.
+With **Include Images** enabled on the Mac, Tidalock also shares still images offered as `image/png` (v0.11 beta). Both ends must support images. File selections, including image files, still use file transfer.
 
-To paste files from the Mac (unreleased), enable **Transfer Files** and **Share Copied Files** on the Mac, then copy in Finder while connected. Run `tidalock --paste` in the destination directory or `tidalock --paste DIR` with an existing directory. Only the paste starts the transfer. Repeat to retry. This requires the updated desktop session as well as the updated CLI.
+To paste files from the Mac (v0.11 beta), enable **Transfer Files** and **Share Copied Files** on the Mac, then copy in Finder while connected. Run `tidalock --paste` in the destination directory or `tidalock --paste DIR` with an existing directory. Only the paste starts the transfer. Repeat to retry. This requires the updated desktop session as well as the updated CLI.
 
-To paste in the other direction (unreleased), enable the same two options on an updated Mac. Copy files or folders in a Wayland file manager that offers `text/uri-list`, then request the paste on the Mac. Text clipboard sharing can stay off. Only new copies while connected are eligible. Tidalock sends a random ID, not paths or names. It asks the file manager for the list and opens files only on paste. Only local `file:` URLs are supported. Copy again if the selection changes or you reconnect.
+To paste in the other direction (v0.11 beta), enable the same two options on an updated Mac. Copy files or folders in a Wayland file manager that offers `text/uri-list`, then request the paste on the Mac. Text clipboard sharing can stay off. Only new copies while connected are eligible. Tidalock sends a random ID, not paths or names. It asks the file manager for the list and opens files only on paste. Only local `file:` URLs are supported. Copy again if the selection changes or you reconnect.
 
 Drop files on the viewer, or run `tidalock --send FILE...` while connected. Ctrl+C cancels. Received files go to the folder `xdg-user-dir DOWNLOAD` reports, or `~/Downloads`.
 
