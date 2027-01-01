@@ -23,7 +23,10 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
   private var fellBack = false
   private var pixelWidth: Int
   private var pixelHeight: Int
+  // Keep the viewer's target across workspace scale changes. A smaller
+  // backing surface limits the current capture, not the next one.
   private var requestedSize: DesktopExtent?
+  private var backingWidth: Int?
   private var resizing = false
   private var cursorTimer: Timer?
   private var sentCursor = CursorShape.arrow
@@ -67,6 +70,7 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     pixelWidth = extent.w
     pixelHeight = extent.h
     encodedSize = extent
+    requestedSize = session.liveMac ? extent : nil
     controlEnabled = control
     mailbox = CaptureMailbox(limited: session.tileRate != nil)
     if session.nativeDisplay {
@@ -184,8 +188,7 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     if let request = requestedSize, let stream, !resizing, mailbox.readyForInput,
       !control.hasHeldInput, !Controller.shared.sessionInactive {
-      requestedSize = nil
-      let size = request.limitedToBacking(CGDisplayCopyDisplayMode(display)?.pixelWidth)
+      let size = request.limitedToBacking(backingWidth)
       if size.w != pixelWidth || size.h != pixelHeight { resize(size, stream: stream) }
     }
     guard recovery.frameOverdue(at: now) else { return }
@@ -320,7 +323,7 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
   private func resize(_ size: DesktopExtent, stream: SCStream) {
     resizing = true
     recovery.starting(at: FrameRate.time)
-    let resampled = CGDisplayCopyDisplayMode(display)?.pixelWidth != size.w
+    let resampled = backingWidth != size.w
     captureQueue.sync {
       // This is only an output resample. The logical input coordinate space
       // is unchanged, so keep accepting keystrokes and finish queued frames.
@@ -362,10 +365,15 @@ final class Host: NSObject, SCStreamOutput, SCStreamDelegate {
   }
 
   @MainActor private func start(_ screen: SCDisplay) async throws {
+    backingWidth = CGDisplayCopyDisplayMode(display)?.pixelWidth
+    if let size = requestedSize?.limitedToBacking(backingWidth) {
+      pixelWidth = size.w
+      pixelHeight = size.h
+    }
     let filter = SCContentFilter(display: screen, excludingWindows: [])
     let stream = SCStream(filter: filter, configuration: configuration(), delegate: self)
     self.stream = stream
-    let resampling = !session.nativeDisplay && CGDisplayCopyDisplayMode(display)?.pixelWidth != pixelWidth
+    let resampling = !session.nativeDisplay && backingWidth != pixelWidth
     captureQueue.sync {
       captureStream = stream
       scaled = resampling

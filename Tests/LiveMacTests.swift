@@ -6,7 +6,18 @@ func testLiveMac() throws {
   let window = DesktopExtent.fittingMacWindow(CGSize(width: 1554, height: 875))!
   precondition(window.w == 1552 && window.h == 873)
   precondition(DesktopExtent.fittingMacWindow(CGSize(width: 6400, height: 4500)) == .fiveK)
-  precondition(DesktopExtent.fiveK.limitedToBacking(3840) == .fourK)
+  let target = DesktopExtent.fiveK
+  let smaller = target.limitedToBacking(4096)
+  precondition(smaller.w == 4096 && smaller.h == 2304)
+  precondition(target.limitedToBacking(5120) == .fiveK)
+  precondition(smaller.limitedToBacking(5120) == smaller) // Keep Current
+  var pinned = ViewerResolution(smaller.header)
+  pinned.policy = .fixed
+  precondition(pinned.request(target.header, at: 0) == nil)
+  pinned.policy = .display
+  precondition(pinned.request(target.header, at: 1) == nil)
+  precondition(pinned.request(target.header, at: 2) == target.header)
+  precondition(target.limitedToBacking(3840) == .fourK)
   precondition(DesktopExtent.fourK.limitedToBacking(5120) == .fourK)
   precondition(DesktopExtent.fiveK.limitedToBacking(6400) == .fiveK)
   precondition(DesktopExtent.fiveK.limitedToBacking(nil) == .fiveK)

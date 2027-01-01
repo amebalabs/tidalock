@@ -370,6 +370,13 @@ final class Viewer: NSObject, NSWindowDelegate {
 
   func setResolution(_ policy: ViewerResolution.Policy) {
     guard resolution != nil else { return }
+    if policy == .fixed, surface.session?.liveMac == true {
+      // Pin the delivered size, even if the shared workspace was smaller
+      // than the last request. Returning to Match will resend that target.
+      let current = surface.extent.header
+      resolution = ViewerResolution(current)
+      surface.events.submit(current)
+    }
     resolution?.policy = policy
     updateAspectRatio()
   }

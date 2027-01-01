@@ -284,7 +284,7 @@ In the Mac viewer, choose **Window → Copy Remote Screenshot** or use the Tidal
 
 To share images, turn on **Share Clipboard** and **Include Images** in **Settings… → Clipboard & Files** on both Macs, or just on the Mac for Omarchy. Both computers need a version that supports images. Older versions still share text only.
 
-Tidalock shares still PNG images and converts TIFF copies on the Mac to PNG. When an app supplies both text and an image preview, Tidalock shares the editable text. The limit is 32 MB encoded, 8192 pixels per side and 33,554,432 pixels total. To send an image file from Finder, use file transfer instead.
+Tidalock shares still PNG images and converts TIFF copies on the Mac to PNG. Tidalock prefers editable text to an image preview. On Mac, a copied image with its source URL is shared as an image. The limit is 32 MB encoded, 8192 pixels per side and 33,554,432 pixels total. To send an image file from Finder, use file transfer instead.
 
 ### Paste copied files (beta)
 

@@ -76,7 +76,14 @@ func imageClipboardTests() throws {
   local.setString("A\tB", forType: .string)
   precondition(sender.changed(images: true))
   precondition(sender.read(at: sender.seen, images: true) == ClipboardSync.record("A\tB"))
-  print("PASS clipboard image opt-in, PNG/TIFF, text over previews, privacy, bounds, stale copies and echoes")
+  local.clearContents()
+  local.setData(tiff, forType: .tiff)
+  local.setString("https://example.invalid/photo.png", forType: .URL)
+  local.setString("https://example.invalid/photo.png", forType: .string)
+  precondition(sender.changed(images: true))
+  let browser = sender.read(at: sender.seen, images: true)!
+  guard case .png = try formats.receive(browser) else { fatalError("Shared a URL instead of the image") }
+  print("PASS clipboard image opt-in, PNG/TIFF, editable text, browser images, privacy, bounds and echoes")
   try screenshotTest()
 }
 
