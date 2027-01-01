@@ -147,7 +147,17 @@ net.createServer(async socket=>{
     return
   }
   assert.deepEqual(await receive(),native?Buffer.from('NAT1x'):offer)
-  send(Buffer.of(process.env.DSS_WAYLAND_TEST ? 0 : 1))
+  const control=!process.env.DSS_WAYLAND_TEST
+  send(Buffer.of(control ? 1 : 0))
+  let cursorSent=false
+  function onMotion(event){
+    if(!tiles || !control || event.kind!=='move' || cursorSent)return
+    assert.equal(event.cursorShapes,true)
+    cursorSent=true
+    send(Buffer.from('CURS\x01'))
+    // The next delta still uses the original reference and earns one ACK.
+    send(join([Buffer.alloc(4),Buffer.of(0,0,255,255,0,0,128,64,0,255,0,255)]))
+  }
   if(native){
     const w=2560,h=1666
     send(Buffer.of(w>>8,w&255,h>>8,h&255))
@@ -171,7 +181,8 @@ net.createServer(async socket=>{
     let acks=0
     while(acks<2){
       const msg=await receive()
-      if(msg.length===1 && msg[0]===0)acks++
+      if(msg.length===1){if(msg[0]===0)acks++}
+      else onMotion(JSON.parse(msg))
     }
     console.log('PASS: TIL1 120 Hz, chunked keyframe and two decode ACKs')
   } else {
@@ -193,11 +204,16 @@ net.createServer(async socket=>{
     socket.end(join([u32(29),Buffer.alloc(29)]),()=>process.exit(0))
   }
   if(process.env.DSS_WAYLAND_TEST){setTimeout(tamper,1200);return}
-  let click=false
-  while(true){
+  let click=false,keyDown=false
+  let remaining=tiles ? (native ? 2 : 1) : 0
+  while(!keyDown || remaining>0){
     const message=await receive()
-    if(message.length===1)continue
+    if(message.length===1){
+      if(message[0]===0)assert(--remaining>=0,'unexpected frame ACK')
+      continue
+    }
     const event=JSON.parse(message)
+    onMotion(event)
     if(event.kind==='down'){
       assert(Math.abs(event.x-.5)<.01 && Math.abs(event.y-(native?360/833:.5))<.01)
       click=true
@@ -205,8 +221,11 @@ net.createServer(async socket=>{
     if(event.kind==='keyDown'){
       assert(click)
       assert.equal(event.key,0)
-      console.log('PASS: discovery, authentication, rendered frame, pointer and key')
-      return tamper()
+      if(tiles)assert(cursorSent,'missing cursor opt-in motion')
+      keyDown=true
     }
   }
+  if(tiles)console.log('PASS: cursor opt-in and subsequent tile ACK')
+  console.log('PASS: discovery, authentication, rendered frame, pointer and key')
+  tamper()
 }).listen(49379)

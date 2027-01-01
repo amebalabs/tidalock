@@ -41,7 +41,8 @@ final class Presenter {
   private var viewport: MTLViewport?
   private var schedule = PresentationSchedule()
   private var stopped = false
-  private let displayRate = FrameRate("Present")
+  let decodeRate = FrameRate("Decode")
+  let displayRate = FrameRate("Present")
   private let presented: (Int, Double) -> Void
 
   init(presented: @escaping (Int, Double) -> Void) throws {
@@ -79,6 +80,29 @@ final class Presenter {
     guard !stopped, let frame = image ?? latest?.frame else { return }
     latest = (frame, number, CACurrentMediaTime())
     scheduleIfNeeded()
+  }
+
+  var hasFrame: Bool { lock.withLock { latest != nil } }
+
+  // Retain the decoder slot only until its pixels have been copied. PNG
+  // compression must not stall the four-slot decoder, even on a busy screen.
+  func screenshot() -> CGImage? {
+    guard let frame = lock.withLock({ latest?.frame }),
+      let space = CGColorSpace(name: CGColorSpace.displayP3) else { return nil }
+    let w = frame.texture.width, h = frame.texture.height
+    var pixels = Data(count: w * h * 4)
+    withExtendedLifetime(frame) {
+      pixels.withUnsafeMutableBytes { bytes in
+        frame.texture.getBytes(bytes.baseAddress!, bytesPerRow: w * 4,
+          from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+      }
+    }
+    guard let provider = CGDataProvider(data: pixels as CFData) else { return nil }
+    // Match the shader: stream alpha is unused, including on Omarchy.
+    return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
+      bytesPerRow: w * 4, space: space,
+      bitmapInfo: [.byteOrder32Little, CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue)],
+      provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
   }
 
   func stop() {
@@ -136,7 +160,7 @@ final class Presenter {
     }
     drawable.addPresentedHandler { [weak self, presented, displayRate] d in
       if d.presentedTime > 0 {
-        displayRate.mark(at: d.presentedTime, started: ready)
+        displayRate.mark(at: d.presentedTime, started: ready, sequence: number)
         presented(number, d.presentedTime)
       } else {
         self?.retry(attempt)
@@ -153,6 +177,7 @@ final class VideoReceiver {
   private let session: Session
   private let presenter: Presenter
   private let events: InputQueue
+  var cursorChanged: ((CursorShape) -> Void)?
 
   init(session: Session, presenter: Presenter, events: InputQueue) {
     self.session = session
@@ -197,19 +222,27 @@ final class VideoReceiver {
     let tiles = session.tileRate != nil ? try TileDecoder(buffers: slots, extent: extent) : nil
     let legacy = tiles == nil ? Decoder() : nil
     let permits = buffers.map { _ in DispatchSemaphore(value: 1) }
-    let decodeRate = FrameRate("Decode")
+    let decodeRate = presenter.decodeRate
     var nextSlot = 0
     while true {
       let next: DesktopExtent? = try autoreleasepool {
         let packet =
           try tiles == nil ? session.receive(limit: frameBytes + bands * 4) : session.receiveFrame(limit: extent.packetLimit)
+        if session.liveMac {
+          if packet.count == 5 {
+            guard let shape = CursorShape(packet: packet) else { throw Fault.invalid }
+            cursorChanged?(shape)
+            return nil // Control records never consume a frame credit.
+          }
+          if packet.count == 8 { return try DesktopExtent(macHeader: packet) }
+        }
         if adaptive && packet.count == 8 { return try DesktopExtent(header: packet) }
         let start = FrameRate.time
         if tiles?.canReuseImage(for: packet) == true {
           // Keep the decoder's reference and next destination in sync.
           // Even a zero-change packet consumes one host ACK credit.
           events.submit(Session.decoded)
-          decodeRate.mark(size: packet.count, started: start)
+          decodeRate.mark(size: packet.count, started: start, sequence: number)
           presenter.submit(nil, number: number)
           number += 1
           return nil
@@ -225,7 +258,7 @@ final class VideoReceiver {
           try legacy.decode(packet, into: buffers[slot].contents())
         }
         let frame = DisplayFrame(textures[slot], gate: gate)
-        decodeRate.mark(size: packet.count, started: start)
+        decodeRate.mark(size: packet.count, started: start, sequence: number)
         presenter.submit(frame, number: number)
         if number == 0 { firstImage() }
         number += 1

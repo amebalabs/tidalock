@@ -113,36 +113,51 @@ class ShareLink {
 final class ClipboardLink: ShareLink {
   let sync = ClipboardSync()
   private var session: Session?
+  var paused = false { didSet { stop() } }
+  var allowImages: Bool { UserDefaults.standard.bool(forKey: ClipboardSync.imagesPreference) }
+  private(set) var images = false
   private let writer = DispatchQueue(label: "clipboard.send", qos: .userInitiated)
 
   init() { super.init(.clipboard, preference: ClipboardSync.preference) }
 
   override func changed(_ session: Session?) {
-    // Only text copied from now on is sent.
-    if session != nil { _ = sync.changed() }
+    sync.reset()
+    images = false
     self.session = session
+    guard let session, allowImages else { return }
+    writer.async {
+      do { try session.send(ClipboardSync.offer) } catch { session.wire.stop() }
+    }
   }
 
   override func poll(_ app: Controller) {
+    guard !paused else { return }
     super.poll(app)
     sendChanges()
   }
 
   func sendChanges() {
-    guard let session, sync.changed() else { return }
-    let sync = self.sync
+    guard let session, sync.changed(images: images) else { return }
+    let sync = self.sync, count = sync.seen, images = self.images
     writer.async {
-      guard let record = sync.read() else { return }
+      guard let record = sync.read(at: count, images: images) else { return }
       do { try session.send(record) } catch { session.wire.stop() }
     }
   }
 
   override func serve(_ session: Session, current: @escaping () -> Bool) throws {
+    var formats = ClipboardSync.Formats(allowImages: allowImages)
     while true {
-      guard let text = try ClipboardSync.parse(session.receive(limit: ClipboardSync.limit + 1))
-      else { continue }
-      DispatchQueue.main.async {
-        if current() { self.sync.write(text) }
+      let record = try session.receive(limit: formats.receiveLimit)
+      let previous = formats.images
+      let content = try autoreleasepool { try formats.receive(record) }
+      if formats.images != previous {
+        DispatchQueue.main.async { if current() { self.images = true } }
+      }
+      guard let content else { continue }
+      // Backpressure: don't queue an unbounded number of images behind AppKit.
+      DispatchQueue.main.sync {
+        if current() { self.sync.write(content) }
       }
     }
   }
@@ -150,7 +165,13 @@ final class ClipboardLink: ShareLink {
 
 final class FilesLink: ShareLink {
   static let preference = "transferFiles"
+  static let copyPreference = "shareCopiedFiles"
+  static let dropPreference = "receiveFinderDrops"
+  var receiveDrops: Bool { UserDefaults.standard.bool(forKey: Self.dropPreference) }
+  private var copyCount = 0
   private var transfer: FileTransfer?
+  var availableCopy: UInt64? { transfer?.availableCopy }
+  var shareCopies: Bool { UserDefaults.standard.bool(forKey: Self.copyPreference) }
   private(set) var received = [URL]()
   // The last result stays in the menu and settings, and briefly over the video.
   private(set) var result: String?
@@ -163,7 +184,7 @@ final class FilesLink: ShareLink {
   var progress: String? {
     if let sending = transfer?.outgoing { return "Sending \(sending.label) · \(sending.percent)%" }
     if let incoming = transfer?.incoming { return "Receiving \(incoming.label) · \(incoming.percent)%" }
-    return nil
+    return transfer?.awaitingPaste == true ? "Waiting for copied files…" : nil
   }
   var notice: String? {
     progress ?? (ProcessInfo.processInfo.systemUptime - resultShown < 6 ? result : nil)
@@ -175,7 +196,33 @@ final class FilesLink: ShareLink {
   }
 
   // Set once the new channel can take files, so none are queued on an old one.
-  override func changed(_ session: Session?) { transfer = nil }
+  override func changed(_ session: Session?) {
+    transfer = nil
+    copyCount = NSPasteboard.general.changeCount
+  }
+
+  override func poll(_ app: Controller) {
+    super.poll(app)
+    guard let transfer, shareCopies, app.request?.info.filePaste == true else { return }
+    let count = NSPasteboard.general.changeCount
+    guard copyCount != count else { return }
+    copyCount = count
+    transfer.offer(app.clipboard.sync.fileOffer(at: count))
+  }
+
+  func setCopySharing(_ enabled: Bool) {
+    UserDefaults.standard.set(enabled, forKey: Self.copyPreference)
+    copyCount = NSPasteboard.general.changeCount
+    if Controller.shared.request?.info.fileSource == true {
+      // Linux activation belongs to one authenticated file channel. Closing
+      // also revokes a pending offer; never replay selections on reconnect.
+      stop()
+    } else if !enabled { transfer?.offer(nil) }
+  }
+
+  func paste(_ id: UInt64, into folder: URL) -> Bool {
+    transfer?.paste(id, into: folder) == true
+  }
 
   override func serve(_ session: Session, current: @escaping () -> Bool) throws {
     let folder = try FileManager.default.url(
@@ -183,8 +230,34 @@ final class FilesLink: ShareLink {
     let transfer = FileTransfer { [weak self] outcome in
       DispatchQueue.main.async { self?.finished(outcome) }
     }
-    DispatchQueue.main.async { if current() { self.transfer = transfer } }
-    try transfer.run(session, folder: folder)
+    let active = DispatchQueue.main.sync {
+      guard current() else { return false }
+      if self.enabled && self.shareCopies, let info = Controller.shared.request?.info,
+        info.adaptive == true, info.fileSource == true {
+        transfer.enableFileSource()
+      }
+      self.transfer = transfer
+      return true
+    }
+    guard active else { return }
+    // AX may block. Only sample session state on main, before and after the hit test.
+    func sharedDisplay() -> CGDirectDisplayID? {
+      DispatchQueue.main.sync {
+        let app = Controller.shared
+        guard current(), self.enabled, self.receiveDrops, !app.waiting, !app.sleeping,
+          !app.sessionInactive, !app.viewOnly, let host = app.host, host.controlEnabled,
+          app.active === host.session, host.session.liveMac, host.readyForAudio,
+          host.viewerActivity.reportedAway != true, host.display != 0, CGDisplayIsActive(host.display) != 0,
+          let pair = app.pairing, pair.control, app.request?.info.key == pair.remoteKey
+        else { return nil }
+        return host.display
+      }
+    }
+    try transfer.run(session, folder: folder) { point in
+      guard let display = sharedDisplay(), let target = FinderDrop.folder(at: point, on: display),
+        sharedDisplay() == display else { return nil }
+      return target
+    }
   }
 
   private func finished(_ outcome: FileTransfer.Outcome) {
@@ -192,8 +265,11 @@ final class FilesLink: ShareLink {
     case .sent(let label): show("Sent \(label)")
     case .received(let label, let saved):
       received = saved
-      show("Saved \(label) in Downloads")
-      // Bounces the Downloads stack in the Dock.
+      let folder = saved.first?.deletingLastPathComponent()
+      show("Saved \(label) in \(folder?.lastPathComponent ?? "Downloads")")
+      // Only bounce the Downloads stack for files actually received there.
+      guard folder?.path == FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first?.path
+      else { return }
       for url in saved {
         DistributedNotificationCenter.default().post(
           name: .init("com.apple.DownloadFileFinished"), object: url.resolvingSymlinksInPath().path)
@@ -206,9 +282,12 @@ final class FilesLink: ShareLink {
     }
   }
 
-  @discardableResult func send(_ urls: [URL]) -> Bool {
+  @discardableResult func send(_ urls: [URL], drop: CGPoint? = nil) -> Bool {
     guard let transfer, !urls.isEmpty else { return false }
-    transfer.send(urls)
+    let app = Controller.shared
+    let targetable = enabled && app.active?.liveMac == true && app.viewer?.surface.session === app.active
+      && app.viewer?.surface.canControl == true && !app.waiting && !app.sleeping && !app.sessionInactive
+    transfer.send(urls, drop: targetable ? drop : nil)
     return true
   }
   func cancel() { transfer?.cancel() }
@@ -231,10 +310,45 @@ extension Controller {
       menu.addItem(withTitle: result, action: nil, keyEquivalent: "")
     }
     menu.command("Send Files…", self, #selector(chooseFiles))
+    if files.availableCopy != nil {
+      let from = request?.info.adaptive == true ? "Omarchy" : "Other Mac"
+      menu.command("Paste Files from \(from)…", self, #selector(pasteFiles))
+    }
     if !files.received.isEmpty {
       menu.command("Show Received Files", self, #selector(showReceivedFiles))
     }
     menu.addItem(.separator())
+  }
+
+  @objc func pasteFiles() {
+    guard let id = files.availableCopy else { return }
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.canCreateDirectories = true
+    panel.prompt = "Paste"
+    panel.message = "Choose a folder for the files copied on the other computer."
+    DockIcon.activate(NSApp)
+    panel.begin { [weak self] response in
+      guard response == .OK, let self, let folder = panel.url else { return }
+      if !self.files.paste(id, into: folder) {
+        self.sendFailed("The selection changed. Copy the files again on the other computer.", pasting: true)
+      }
+    }
+  }
+
+  @objc func pasteFromFinder(
+    _ pasteboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>
+  ) {
+    guard let folders = pasteboard.readObjects(forClasses: [NSURL.self],
+      options: [.urlReadingFileURLsOnly: true]) as? [URL], folders.count == 1,
+      (try? folders[0].resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+      error.pointee = "Select one destination folder."; return
+    }
+    guard let id = files.availableCopy, files.paste(id, into: folders[0]) else {
+      error.pointee = "Turn on Transfer Files and Share Copied Files, then copy files on the other computer."
+      return
+    }
   }
 
   @objc func chooseFiles() {
@@ -264,10 +378,10 @@ extension Controller {
     DispatchQueue.main.async { self.sendFailed(self.files.problem) }
   }
 
-  func sendFailed(_ reason: String) {
+  func sendFailed(_ reason: String, pasting: Bool = false) {
     DockIcon.activate(NSApp)
     let alert = NSAlert()
-    alert.messageText = "Couldn’t send files"
+    alert.messageText = pasting ? "Couldn’t paste files" : "Couldn’t send files"
     alert.informativeText = reason
     alert.addButton(withTitle: "OK")
     alert.addButton(withTitle: "Settings…")
@@ -281,6 +395,7 @@ extension Controller {
 
   func setSharing(_ link: ShareLink, enabled: Bool) {
     link.stop()
+    if link === clipboard { clipboard.paused = false }
     UserDefaults.standard.set(enabled, forKey: link.preference)
     settings?.refresh()
   }
@@ -289,9 +404,12 @@ extension Controller {
 final class SharingPane: SettingsPane {
   private unowned let app: Controller
   private let clipboard = NSButton(checkboxWithTitle: "Share Clipboard", target: nil, action: nil)
+  private let images = NSButton(checkboxWithTitle: "Include Images", target: nil, action: nil)
   private let access = NSButton(title: "Open Privacy & Security…", target: nil, action: nil)
   private lazy var clipboardNote = note()
   private let files = NSButton(checkboxWithTitle: "Transfer Files", target: nil, action: nil)
+  private let copies = NSButton(checkboxWithTitle: "Share Copied Files", target: nil, action: nil)
+  private let drops = NSButton(checkboxWithTitle: "Allow Option-drops into Finder folders on this Mac", target: nil, action: nil)
   private lazy var filesNote = note()
   private let send = NSButton(title: "Send Files…", target: nil, action: nil)
   private let cancel = NSButton(title: "Cancel Transfer", target: nil, action: nil)
@@ -306,17 +424,24 @@ final class SharingPane: SettingsPane {
     super.loadView()
     clipboard.target = self
     clipboard.action = #selector(toggleClipboard)
+    images.target = self
+    images.action = #selector(toggleImages)
     access.target = self
     access.action = #selector(openPrivacy)
     files.target = self
     files.action = #selector(toggleFiles)
+    copies.target = self
+    copies.action = #selector(toggleCopies)
+    drops.target = self
+    drops.action = #selector(toggleDrops)
+    drops.toolTip = "When controlling this Mac, Option-drag files onto a Finder window or folder. Otherwise files go to Downloads."
     send.target = app
     send.action = #selector(Controller.chooseFiles)
     cancel.target = app
     cancel.action = #selector(Controller.cancelTransfer)
     let divider = NSBox()
     divider.boxType = .separator
-    for item in [clipboard, clipboardNote, access, divider, files, filesNote, send, cancel] as [NSView] {
+    for item in [clipboard, images, clipboardNote, access, divider, files, copies, drops, filesNote, send, cancel] as [NSView] {
       content.addArrangedSubview(item)
     }
     divider.widthAnchor.constraint(equalToConstant: Self.contentWidth).isActive = true
@@ -325,16 +450,44 @@ final class SharingPane: SettingsPane {
   override var live: Bool { true }
 
   override func refresh() {
-    let reason = app.settingsState.sharingReason
+    let state = app.settingsState
+    let reason = state.sharingReason
     for control in [clipboard, files] { control.isEnabled = reason == nil }
     clipboard.state = app.clipboard.enabled ? .on : .off
+    images.isEnabled = clipboard.isEnabled && app.clipboard.enabled
+    images.state = app.clipboard.allowImages ? .on : .off
     files.state = app.files.enabled ? .on : .off
-    let problem = app.clipboard.enabled ? app.clipboard.sync.accessProblem : nil
+    copies.state = app.files.shareCopies ? .on : .off
+    copies.isEnabled = files.isEnabled && app.files.enabled && !app.files.busy
+    drops.state = app.files.receiveDrops ? .on : .off
+    drops.isEnabled = files.isEnabled && app.files.enabled && !state.linkedToOmarchy
+    let problem = app.clipboard.enabled || (app.files.enabled && app.files.shareCopies)
+      ? app.clipboard.sync.accessProblem : nil
     access.isHidden = problem == nil
-    set(clipboardNote, reason ?? problem ?? text(app.clipboard, connected: "On. Copy text on either computer and paste it on the other.",
+    let sharing: String
+    if app.clipboard.images {
+      sharing = "Sharing text up to 8 MB and images up to 32 MB."
+    } else if app.clipboard.allowImages {
+      sharing = state.linkedToOmarchy ? "Sharing text. Update Tidalock on Omarchy to share images."
+        : "Sharing text. To share images, turn on Include Images on both Macs."
+    } else {
+      sharing = "On. Copy text on either computer and paste it on the other."
+    }
+    let paused = app.clipboard.paused ? "Text and image sharing paused. Resume from the Tidalock menu." : nil
+    set(clipboardNote, reason ?? paused ?? problem ?? text(app.clipboard, connected: sharing,
       idle: "Copy text on one computer and paste it on the other. Passwords marked private by their app aren’t sent."))
+    let fileSharing: String
+    if !app.files.shareCopies {
+      fileSharing = "On. Drop files on the remote desktop, or choose Send Files…."
+    } else if app.request?.info.fileSource == true {
+      fileSharing = "Copy in Finder or on Omarchy. The other computer can request those files until the clipboard changes."
+    } else if app.request?.info.filePaste != true {
+      fileSharing = "Update Tidalock on the other computer to paste files copied here."
+    } else {
+      fileSharing = "While connected, the other computer can request files you copy in Finder until the clipboard changes."
+    }
     set(filesNote, reason != nil ? "" : app.files.progress ?? app.files.result
-      ?? text(app.files, connected: "On. Drop files on the remote desktop, or choose Send Files….",
+      ?? text(app.files, connected: fileSharing,
         idle: "Send files and folders of any size. They arrive in the other computer’s Downloads folder."))
     filesNote.isHidden = reason != nil
     send.isEnabled = app.files.ready
@@ -353,6 +506,19 @@ final class SharingPane: SettingsPane {
   }
 
   @objc private func toggleClipboard() { app.setSharing(app.clipboard, enabled: clipboard.state == .on) }
+  @objc private func toggleImages() {
+    app.clipboard.stop()
+    UserDefaults.standard.set(images.state == .on, forKey: ClipboardSync.imagesPreference)
+    app.settings?.refresh()
+  }
+  @objc private func toggleCopies() {
+    app.files.setCopySharing(copies.state == .on)
+    app.settings?.refresh()
+  }
+  @objc private func toggleDrops() {
+    UserDefaults.standard.set(drops.state == .on, forKey: FilesLink.dropPreference)
+    app.settings?.refresh()
+  }
   @objc private func toggleFiles() {
     app.setSharing(app.files, enabled: files.state == .on)
     guard files.state == .on else { return }

@@ -175,7 +175,7 @@ final class AudioLink {
         }
         if mic {
           if let device {
-            try Self.sendMicrophone(link, device: device, followDefault: selection == nil,
+            try Self.sendMicrophone(link, device: device, selection: selection,
                                     attempt: attempt, ready: ready)
           } else {
             try Self.receiveMicrophone(link, ready: ready)
@@ -201,19 +201,25 @@ final class AudioLink {
     try queue.transmit(link, start: tap.start, ready: ready)
   }
 
-  private static func sendMicrophone(_ link: Session, device: AVCaptureDevice, followDefault: Bool,
+  private static func sendMicrophone(_ link: Session, device: AVCaptureDevice, selection: String?,
                                      attempt: Connection, ready: (PCMFormat) -> Void) throws {
     let queue = try PCMQueue(.microphone)
     let capture = MicrophoneCapture(queue)
     defer { capture.stop() }
-    try queue.transmit(link, start: {
-      try attempt.checkActive()
-      try capture.start(device)
-    }, ready: ready) {
+    func checkSource() throws {
       try attempt.checkActive()
       guard device.isConnected, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
-        !followDefault || Microphone.device(device.uniqueID) == Microphone.defaultInput
+        Microphone.sourceUID(selection, system: Microphone.defaultInputUID) == device.uniqueID
       else { throw Fault.audioUnavailable }
+    }
+    try queue.transmit(link, start: {
+      // Both the peer handshake and startRunning can block across an input change.
+      try checkSource()
+      try capture.start(device)
+      try checkSource()
+    }, ready: ready) {
+      try checkSource()
+      guard capture.isRunning else { throw Fault.audioUnavailable }
     }
   }
 

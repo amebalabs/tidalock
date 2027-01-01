@@ -40,6 +40,9 @@ struct Input: Codable {
   // Older viewers send device-specific flag bits even in normal mode.
   // Only opt-in control events should use those bits for left/right keys.
   var physicalKeys: Bool? = nil
+  // A tiled Linux viewer opts in on an authenticated pointer event. Older
+  // hosts ignore this optional field and never emit unknown video records.
+  var cursorShapes: Bool? = nil
   enum KeyboardRoute: Equatable {
     case mac, omarchy, passthrough(karabiner: Bool)
   }
@@ -228,6 +231,10 @@ final class Control {
   private let post: (CGEvent) -> Void
   private(set) var keys = Set<UInt16>(), buttons = [UInt32: Input]()
   private var modifiers = Set<UInt16>()
+  // AppKit pairs a press with its drags and release using this field, not
+  // clickCount. Generate it locally, including for disconnect cleanup.
+  private var pressNumbers = [UInt32: Int64]()
+  private var nextPress: Int64 = 1
   var hasHeldInput: Bool { !keys.isEmpty || !buttons.isEmpty || !modifiers.isEmpty }
 
   init(post: @escaping (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }) {
@@ -264,12 +271,24 @@ final class Control {
     case .flags: trackModifier(message)
     case .keyDown: keys.insert(message.key)
     case .keyUp: keys.remove(message.key)
-    case .down, .drag: buttons[message.button] = message
-    case .up: buttons.removeValue(forKey: message.button)
+    case .down:
+      while pressNumbers.values.contains(nextPress) { advancePress() }
+      pressNumbers[message.button] = nextPress
+      advancePress()
+      fallthrough
+    case .drag, .up:
+      guard let number = pressNumbers[message.button] else { return }
+      event.setIntegerValueField(.mouseEventNumber, value: number)
+      if message.kind == .up {
+        pressNumbers.removeValue(forKey: message.button)
+        buttons.removeValue(forKey: message.button)
+      } else { buttons[message.button] = message }
     default: break
     }
     post(event)
   }
+  private func advancePress() { nextPress = nextPress == Int16.max ? 1 : nextPress + 1 }
+
   func release(_ bounds: CGRect) {
     func releaseEvent(_ message: Input) {
       if let event = message.event(in: bounds) { post(event) }
@@ -279,10 +298,9 @@ final class Control {
     for var m in buttons.values {
       m.kind = .up
       m.flags = 0
-      releaseEvent(m)
+      apply(m, to: bounds)
     }
     keys.removeAll()
     modifiers.removeAll()
-    buttons.removeAll()
   }
 }

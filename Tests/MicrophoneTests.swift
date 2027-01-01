@@ -17,6 +17,17 @@ func microphoneTests() throws {
   precondition(Choice.choices([], system: nil, selected: nil) == [Choice(uid: nil, name: "System Default")])
   print("PASS microphone picker preserves duplicate names, missing inputs and system default")
 
+  // Revalidate the device opened before the handshake, even before the first packet.
+  let opened = Microphone.sourceUID(nil, system: "usb")
+  precondition(opened == "usb")
+  precondition(Microphone.sourceUID(nil, system: "usb2") != opened)
+  precondition(Microphone.sourceUID(nil, system: nil) == nil)
+  precondition(Microphone.sourceUID(nil, system: virtualUID) == nil)
+  precondition(Microphone.sourceUID(virtualUID, system: "usb2") == nil)
+  precondition(Microphone.sourceUID("usb", system: "usb2") == opened)
+  precondition(Microphone.sourceUID("usb", system: nil) == opened)
+  print("PASS microphone source follows only an eligible default and never substitutes a pinned input")
+
   var route = MicrophoneRoute(defaults: defaults)
   var devices = [virtualUID: 2, "usb": 1]
   var choices = [Int]()

@@ -70,6 +70,8 @@ final class Surface: NSView {
   private var releaseKeyHeld = false
   private let releaseNotice = Notice(offset: 24)
   private let transferNotice = Notice(offset: 52)
+  private let screenshotNotice = Notice(offset: 80)
+  private var dismissScreenshot: DispatchWorkItem?
   private var keyboardRoute: Input.KeyboardRoute {
     if session.reverseControl == nil { return .mac }
     return passthrough ? .passthrough(karabiner: karabiner.active) : .omarchy
@@ -81,6 +83,14 @@ final class Surface: NSView {
   var imageRect = CGRect.zero
   var extent = DesktopExtent.fiveK
   var adaptive = false
+  private var remoteCursor = CursorShape.arrow
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    if canControl, session?.liveMac == true, !imageRect.isEmpty {
+      addCursorRect(imageRect, cursor: remoteCursor.cursor)
+    }
+  }
   var lastSize = CGSize.zero
   override var acceptsFirstResponder: Bool { true }
   override var isOpaque: Bool { true }
@@ -101,6 +111,17 @@ final class Surface: NSView {
     registerForDraggedTypes([.fileURL])
   }
 
+  func showScreenshot(_ text: String) {
+    dismissScreenshot?.cancel()
+    screenshotNotice.show(text, in: self, over: presenter?.layer)
+    let dismiss = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.screenshotNotice.show(nil, in: self, over: nil)
+    }
+    dismissScreenshot = dismiss
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: dismiss)
+  }
+
   func showTransfer(_ text: String?) {
     transferNotice.show(text, in: self, over: presenter?.layer)
   }
@@ -116,7 +137,14 @@ final class Surface: NSView {
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     let urls = sender.draggingPasteboard.readObjects(
       forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-    return Controller.shared.files.send(urls)
+    var drop: CGPoint?
+    let point = convert(sender.draggingLocation, from: nil)
+    if canControl, session?.liveMac == true, NSEvent.modifierFlags.contains(.option),
+      imageRect.contains(point), !imageRect.isEmpty {
+      drop = CGPoint(x: (point.x - imageRect.minX) / imageRect.width,
+        y: 1 - (point.y - imageRect.minY) / imageRect.height)
+    }
+    return Controller.shared.files.send(urls, drop: drop)
   }
 
   override func layout() {
@@ -132,9 +160,12 @@ final class Surface: NSView {
     let scale = min(bounds.width / CGFloat(extent.w), bounds.height / CGFloat(extent.h))
     let w = CGFloat(extent.w) * scale
     let h = CGFloat(extent.h) * scale
+    let previous = imageRect
     imageRect = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
+    if previous != imageRect, session?.liveMac == true { window?.invalidateCursorRects(for: self) }
     releaseNotice.layout(in: self)
     transferNotice.layout(in: self)
+    screenshotNotice.layout(in: self)
     if size != lastSize {
       Logger().notice(
         "Viewer backing \(Int(size.width), privacy:.public) × \(Int(size.height), privacy:.public)")
@@ -166,14 +197,23 @@ final class Surface: NSView {
     guard let presenter, let session else { return }
     let adaptive = self.adaptive
     let receiver = VideoReceiver(session: session, presenter: presenter, events: events)
+    if session.liveMac && canControl {
+      receiver.cursorChanged = { [weak self] shape in
+        DispatchQueue.main.async { [weak self] in
+          guard let self, Controller.shared.active === session else { return }
+          self.remoteCursor = shape
+          self.window?.invalidateCursorRects(for: self)
+        }
+      }
+    }
     DispatchQueue.global(qos: .userInteractive).async { [weak self] in
       do {
         try receiver.receive(adaptive: adaptive, resized: { [weak self] extent in
-          guard adaptive else { return }
+          guard adaptive || session.liveMac else { return }
           DispatchQueue.main.async { [weak self] in
             guard let self, Controller.shared.active === session else { return }
             self.extent = extent
-            self.window?.contentAspectRatio = NSSize(width: CGFloat(extent.w), height: CGFloat(extent.h))
+            (self.window?.delegate as? Viewer)?.updateAspectRatio()
             self.refreshDisplay()
           }
         }) {
@@ -224,7 +264,9 @@ final class Surface: NSView {
   }
 
   func input(_ e: NSEvent) -> NSEvent? {
-    guard canControl, let window else { return e }
+    guard let window else { return e }
+    if window.isKeyWindow, Controller.shared.viewerShortcut.consumeLocal(e) { return nil }
+    guard canControl else { return e }
     var m = Input(kind: .move)
     switch e.type {
     case .keyDown, .keyUp, .flagsChanged:
@@ -317,22 +359,37 @@ final class Viewer: NSObject, NSWindowDelegate {
     guard let screen else { return false }
     return DesktopExtent.matches4K(points: screen.frame.size, scale: screen.backingScaleFactor)
   }
-  // Use backing pixels for the current scaled mode, not the panel's EDID size.
-  static func displayMode(_ screen: NSScreen?) -> Data? {
+  static func displayMode(_ screen: NSScreen?, windowSize: CGSize? = nil) -> Data? {
     guard let screen else { return nil }
-    let scale = max(1, min(3, Int(screen.backingScaleFactor)))
-    let points = screen.frame.size
-    let factor = min(1.0, 8192 / max(points.width, points.height) / CGFloat(scale),
-                     sqrt(33_554_432 / (points.width * points.height)) / CGFloat(scale))
-    let w = Int(points.width * factor) * scale
-    let h = Int(points.height * factor) * scale
-    guard w >= 320, h >= 320 else { return nil }
     let refresh = screenID(screen).flatMap { CGDisplayCopyDisplayMode($0)?.refreshRate } ?? 0
     let rate = refresh > 0 ? Int(refresh.rounded()) : screen.maximumFramesPerSecond
-    return Data("MODE".utf8) + Data([UInt8(w >> 8), UInt8(w & 255), UInt8(h >> 8),
-      UInt8(h & 255), UInt8(scale), UInt8(rate > 0 ? min(120, max(24, rate)) : 60)])
+    return ViewerResolution.mode(points: windowSize ?? screen.frame.size,
+      scale: Int(screen.backingScaleFactor), hz: rate)
   }
-  private var lastMode: Data?
+  private(set) var resolution: ViewerResolution?
+
+  func setResolution(_ policy: ViewerResolution.Policy) {
+    guard resolution != nil else { return }
+    resolution?.policy = policy
+    updateAspectRatio()
+  }
+
+  fileprivate func updateAspectRatio() {
+    if resolution?.policy == .window, surface.session?.liveMac != true {
+      // A new SIZE must not constrain the next drag to the previous aspect.
+      win.contentResizeIncrements = NSSize(width: 1, height: 1)
+    } else {
+      win.contentAspectRatio = NSSize(width: surface.extent.w, height: surface.extent.h)
+    }
+  }
+
+  func statistics(at time: TimeInterval) -> ConnectionStats? {
+    guard let presenter = surface.presenter, let session = surface.session else { return nil }
+    return ConnectionStats(role: .viewer, width: surface.extent.w, height: surface.extent.h,
+      localRefresh: Self.screenID(win.screen).flatMap { CGDisplayCopyDisplayMode($0)?.refreshRate },
+      control: surface.canControl, tiled: session.tileRate != nil, video: presenter.decodeRate.totals,
+      feedback: presenter.displayRate.totals, tcpMilliseconds: session.wire.tcpRoundTrip, time: time)
+  }
   private var monitor: Any?
   private var stopped = false
   let supportsPassthrough: Bool
@@ -359,7 +416,8 @@ final class Viewer: NSObject, NSWindowDelegate {
     super.init()
     try surface.setup()
     surface.resuming = window != nil
-    lastMode = displayMode
+    resolution = session.liveMac ? ViewerResolution(session.virtualExtent.header)
+      : displayMode.map(ViewerResolution.init)
     surface.adaptive = displayMode != nil
     surface.extent = session.virtualExtent
     surface.session = session
@@ -514,11 +572,24 @@ final class Viewer: NSObject, NSWindowDelegate {
   func reportActivity(away: Bool) {
     guard let session = surface.session, session.tileRate != nil else { return }
     // Called by the controller timer, including while the desktop is static.
-    if lastMode != nil, !changingMode, let mode = Self.displayMode(win.screen), mode != lastMode {
-      lastMode = mode
-      surface.events.submit(mode)
-    }
     let now = ProcessInfo.processInfo.systemUptime
+    if let policy = resolution?.policy, policy != .fixed {
+      let ready = !away && win.isVisible && !changingMode && !win.inLiveResize && surface.buttons.isEmpty
+      let size = policy == .window ? surface.bounds.size : nil
+      var mode: Data?
+      if ready, let screen = win.screen {
+        if session.liveMac {
+          if let size {
+            mode = DesktopExtent.fittingMacWindow(surface.convertToBacking(size))?.header
+          } else {
+            mode = (Self.prefers4K(screen) ? DesktopExtent.fourK : .fiveK).header
+          }
+        } else {
+          mode = Self.displayMode(screen, windowSize: size)
+        }
+      }
+      if let request = resolution?.request(mode, at: now) { surface.events.submit(request) }
+    }
     guard reportedAway != away || now - lastReport >= 5 else { return }
     lastReport = now
     reportedAway = away

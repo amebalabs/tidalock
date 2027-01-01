@@ -9,6 +9,11 @@ import Foundation
 // Records start with a type byte. Integers are big-endian.
 enum TransferRecord: Equatable {
   case begin(total: UInt64, label: String)
+  case drop(CGPoint, total: UInt64, label: String)
+
+  static func normalized(_ point: CGPoint) -> Bool {
+    (0...1).contains(point.x) && (0...1).contains(point.y)
+  }
   case folder(path: String)
   case file(path: String, size: UInt64, modified: Int64, executable: Bool)
   case link(path: String, target: String)
@@ -20,6 +25,9 @@ enum TransferRecord: Equatable {
   case done
   case failed(String)
   case cancelled
+  // A zero offer revokes the previous copy. No local path crosses the wire.
+  case offer(UInt64), request(UInt64), expired(UInt64)
+  case paste(UInt64, total: UInt64, label: String)
 
   static let chunk = 1024 * 1024
   static let limit = chunk + 1
@@ -30,6 +38,9 @@ enum TransferRecord: Equatable {
     }
     switch self {
     case .begin(let total, let label): return Data([1]) + number(total) + Data(label.utf8)
+    case .drop(let point, let total, let label):
+      let coordinates = number(Double(point.x).bitPattern) + number(Double(point.y).bitPattern)
+      return Data([16]) + coordinates + number(total) + Data(label.utf8)
     case .folder(let path): return Data([2]) + Data(path.utf8)
     case .file(let path, let size, let modified, let executable):
       return Data([3]) + number(size) + number(modified) + Data([executable ? 1 : 0]) + Data(path.utf8)
@@ -41,6 +52,11 @@ enum TransferRecord: Equatable {
     case .done: return Data([8])
     case .failed(let reason): return Data([9]) + Data(reason.utf8)
     case .cancelled: return Data([10])
+    case .offer(let id): return Data([11]) + number(id)
+    case .request(let id): return Data([12]) + number(id)
+    case .expired(let id): return Data([13]) + number(id)
+    case .paste(let id, let total, let label):
+      return Data([14]) + number(id) + number(total) + Data(label.utf8)
     }
   }
 
@@ -76,6 +92,19 @@ enum TransferRecord: Equatable {
     case 8: self = .done
     case 9: self = .failed(try text(rest))
     case 10: self = .cancelled
+    case 11...13:
+      let id = try number(UInt64.self)
+      guard rest.isEmpty, id != 0 || type == 11 else { throw Fault.invalid }
+      self = type == 11 ? .offer(id) : type == 12 ? .request(id) : .expired(id)
+    case 14:
+      let id = try number(UInt64.self)
+      guard id != 0 else { throw Fault.invalid }
+      self = .paste(id, total: try number(UInt64.self), label: try text(rest))
+    case 16:
+      let point = CGPoint(x: Double(bitPattern: try number(UInt64.self)),
+                          y: Double(bitPattern: try number(UInt64.self)))
+      guard Self.normalized(point) else { throw Fault.invalid }
+      self = .drop(point, total: try number(UInt64.self), label: try text(rest))
     default: throw Fault.invalid
     }
   }
@@ -110,6 +139,31 @@ struct TransferManifest {
   struct Item {
     let source: URL
     let record: TransferRecord
+    private let identity: (device: dev_t, inode: ino_t, modified: timespec, changed: timespec)?
+
+    fileprivate init(source: URL, record: TransferRecord, file: stat? = nil) {
+      self.source = source
+      self.record = record
+      identity = file.map { ($0.st_dev, $0.st_ino, $0.st_mtimespec, $0.st_ctimespec) }
+    }
+
+    func openFile() throws -> FileHandle {
+      guard case .file(let path, let size, _, _) = record, let identity else { throw Fault.invalid }
+      // The path may now name a symlink or a pipe. Never follow the former or
+      // wait for a writer on the latter before checking the actual descriptor.
+      let fd = open(source.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY)
+      guard fd >= 0 else { throw TransferError("Couldn’t read \(path).") }
+      var info = stat()
+      guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+        info.st_dev == identity.device, info.st_ino == identity.inode, info.st_size == size,
+        info.st_mtimespec.tv_sec == identity.modified.tv_sec, info.st_mtimespec.tv_nsec == identity.modified.tv_nsec,
+        info.st_ctimespec.tv_sec == identity.changed.tv_sec, info.st_ctimespec.tv_nsec == identity.changed.tv_nsec
+      else {
+        close(fd)
+        throw TransferError("\(path) changed while it was being sent.")
+      }
+      return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
   }
   private(set) var items = [Item]()
   private(set) var total: UInt64 = 0
@@ -145,7 +199,7 @@ struct TransferManifest {
       total += size
       items.append(Item(source: url, record: .file(
         path: path, size: size, modified: Int64(info.st_mtimespec.tv_sec),
-        executable: info.st_mode & S_IXUSR != 0)))
+        executable: info.st_mode & S_IXUSR != 0), file: info))
     case S_IFLNK:
       let target = try FileManager.default.destinationOfSymbolicLink(atPath: url.path)
       items.append(Item(source: url, record: .link(path: path, target: target)))
@@ -170,10 +224,14 @@ final class TransferReceiver {
   private(set) var received: UInt64 = 0
   private var claimed: UInt64 = 0
   var active: Bool { state == .receiving }
+  var idle: Bool { state == .idle }
 
-  init(_ folder: URL) {
+  private let targeted: Bool
+
+  init(_ folder: URL, targeted: Bool = false) {
+    self.targeted = targeted
     self.folder = folder
-    staged = folder.appendingPathComponent(Self.staging)
+    staged = folder.appendingPathComponent(Self.staging + "-" + UUID().uuidString)
   }
 
   // Local problems, such as a full disk, are reported to the sender and the
@@ -182,13 +240,14 @@ final class TransferReceiver {
     if state == .discarding {
       switch record {
       case .end, .cancel: state = .idle
-      case .begin, .done, .failed, .cancelled: throw Fault.invalid
+      case .begin, .drop, .done, .failed, .cancelled: throw Fault.invalid
       default: break
       }
       return nil
     }
     do {
-      if cancelled, state == .receiving { throw TransferError("Cancelled on the other computer.") }
+      // A pending paste can be cancelled even before its begin record.
+      if cancelled { throw TransferError("Cancelled on the other computer.") }
       if record == .cancel, state == .receiving {
         abort()
         return (.cancelled, [])
@@ -200,7 +259,9 @@ final class TransferReceiver {
     } catch {
       abort()
       if record != .end && record != .cancel { state = .discarding }
-      return (.failed(error.localizedDescription), [])
+      // Foundation errors can name the locally resolved Finder folder.
+      let reason = targeted && !cancelled ? "Couldn’t save files on the other Mac." : error.localizedDescription
+      return (.failed(reason), [])
     }
   }
 
@@ -224,10 +285,10 @@ final class TransferReceiver {
       links = []
       top = []
       let files = FileManager.default
-      try files.createDirectory(at: folder, withIntermediateDirectories: true)
-      // Left over if Tidalock quit during an earlier transfer.
-      try? files.removeItem(at: staged)
-      try files.createDirectory(at: staged, withIntermediateDirectories: false)
+      if !targeted { try files.createDirectory(at: folder, withIntermediateDirectories: true) }
+      // A chosen folder may already contain a user-owned .tidalock-incoming.
+      try files.createDirectory(at: staged, withIntermediateDirectories: false,
+                                attributes: [.posixPermissions: 0o700])
       state = .receiving
       let free = try folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         .volumeAvailableCapacityForImportantUsage ?? .max
@@ -347,8 +408,17 @@ final class FileTransfer {
   }
 
   private let state = NSCondition()
-  private var jobs = [[URL]]()
+  private struct Drop {
+    let point: CGPoint
+    let at: TimeInterval
+  }
+  private var jobs = [(urls: [URL], drop: Drop?)]()
+  private var offered: (id: UInt64, read: () -> [URL]?)?
+  private var requested: UInt64?
+  private var remote: UInt64?
+  private var pending: (id: UInt64, folder: URL, cancelled: Bool)?
   private var replies = [TransferRecord]()
+  private var fileSourceEnabled = false
   private var answer: TransferRecord?
   private var awaitingAnswer = false
   private var closed = false
@@ -361,13 +431,46 @@ final class FileTransfer {
 
   var outgoing: Activity? { state.withLock { _outgoing } }
   var incoming: Activity? { state.withLock { _incoming } }
+  var availableCopy: UInt64? { state.withLock { closed || pending != nil ? nil : remote } }
+  var awaitingPaste: Bool { state.withLock { pending != nil } }
+
+  // Before run, only for Linux peers advertising fileSource when both
+  // sharing settings allow it. Older peers reject the opt-in byte.
+  func enableFileSource() {
+    state.withLock { fileSourceEnabled = true }
+  }
+
+  // Only publish a capability. Resolve the current Finder selection on the
+  // writer, after a matching request, never while holding the channel lock.
+  func offer(_ read: (() -> [URL]?)?) {
+    state.withLock {
+      guard !closed, read != nil || offered != nil else { return }
+      offered = read.map { (UInt64.random(in: 1 ... .max), $0) }
+      replies.append(.offer(offered?.id ?? 0))
+      state.broadcast()
+    }
+  }
+
+  func paste(_ id: UInt64, into folder: URL) -> Bool {
+    state.withLock {
+      guard !closed, remote == id, pending == nil, folder.isFileURL else { return false }
+      pending = (id, folder, false)
+      replies.append(.request(id))
+      state.broadcast()
+      return true
+    }
+  }
 
   init(finished: @escaping (Outcome) -> Void) { self.finished = finished }
 
-  func send(_ urls: [URL]) {
+  func send(_ urls: [URL], drop: CGPoint? = nil, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
     state.withLock {
       guard !closed, !urls.isEmpty else { return }
-      jobs.append(urls)
+      // Never queue a coordinate behind an earlier send. The Finder window
+      // under it may have changed by the time the writer becomes available.
+      let idle = jobs.isEmpty && _outgoing == nil && requested == nil
+      let target = drop.flatMap { idle && TransferRecord.normalized($0) ? Drop(point: $0, at: time) : nil }
+      jobs.append((urls, target))
       state.broadcast()
     }
   }
@@ -375,17 +478,22 @@ final class FileTransfer {
   func cancel() {
     state.withLock {
       jobs.removeAll()
+      if let requested {
+        replies.append(.expired(requested))
+        self.requested = nil
+      }
       cancelSending = _outgoing != nil
       cancelReceiving = _incoming != nil
+      pending?.cancelled = true
       state.broadcast()
     }
   }
 
   // Blocks until the channel closes.
-  func run(_ session: Session, folder: URL) throws {
+  func run(_ session: Session, folder: URL, resolveDrop: (CGPoint) -> URL? = { _ in nil }) throws {
     // A slow disk on the other end can pause a large file for a while.
     try session.wire.writeTimeout(seconds: 60)
-    let receiver = TransferReceiver(folder)
+    var receiver = TransferReceiver(folder)
     let writer = DispatchGroup()
     DispatchQueue(label: "files.send", qos: .utility).async(group: writer) {
       do { try self.write(session) } catch { session.wire.stop() }
@@ -394,7 +502,10 @@ final class FileTransfer {
       let (sending, receiving) = state.withLock { () -> (Bool, Bool) in
         closed = true
         state.broadcast()
-        return (_outgoing != nil || !jobs.isEmpty, _incoming != nil)
+        let receiving = _incoming != nil || pending != nil
+        pending = nil
+        offered = nil
+        return (_outgoing != nil || !jobs.isEmpty, receiving)
       }
       session.wire.stop()
       writer.wait()
@@ -410,6 +521,41 @@ final class FileTransfer {
     while true {
       let record = try TransferRecord(session.receive(limit: TransferRecord.limit))
       switch record {
+      case .offer(let id):
+        state.withLock { remote = id == 0 ? nil : id }
+      case .request(let id):
+        try state.withLock {
+          guard requested == nil else { throw Fault.invalid }
+          requested = id
+          state.broadcast()
+        }
+      case .expired(let id):
+        let cancelled = try state.withLock { () throws -> Bool in
+          guard let pending, pending.id == id else { throw Fault.invalid }
+          self.pending = nil
+          if remote == id { remote = nil }
+          return pending.cancelled
+        }
+        finished(cancelled ? .cancelled : .failed("Copy the files again on the other computer.", sending: false))
+      case .paste(let id, let total, let label):
+        // An ordinary Send already in flight must still go to Downloads.
+        guard receiver.idle else { throw Fault.invalid }
+        let destination = try state.withLock { () throws -> URL in
+          guard let pending, pending.id == id else { throw Fault.invalid }
+          self.pending = nil
+          cancelReceiving = pending.cancelled
+          return pending.folder
+        }
+        receiver = TransferReceiver(destination, targeted: true)
+        try receive(.begin(total: total, label: label), with: receiver)
+      case .drop(let point, let total, let label):
+        guard receiver.idle else { throw Fault.invalid }
+        receiver = TransferReceiver(resolveDrop(point) ?? folder, targeted: true)
+        try receive(.begin(total: total, label: label), with: receiver)
+      case .begin:
+        guard receiver.idle else { throw Fault.invalid }
+        receiver = TransferReceiver(folder)
+        try receive(record, with: receiver)
       case .done, .failed, .cancelled:
         try state.withLock {
           guard awaitingAnswer else { throw Fault.invalid }
@@ -444,27 +590,36 @@ final class FileTransfer {
   }
 
   private func write(_ session: Session) throws {
+    if state.withLock({ fileSourceEnabled }) { try session.send(Data([15])) }
     while true {
       state.lock()
-      while !closed && replies.isEmpty && jobs.isEmpty { state.wait() }
-      let stop = closed
-      let job = replies.isEmpty && !stop ? jobs.removeFirst() : nil
-      if let job {
-        answer = nil
-        cancelSending = false
-        _outgoing = Activity(label: job.count == 1 ? job[0].lastPathComponent : "\(job.count) items")
-      }
-      state.unlock()
-      if stop { return }
-      guard let job else {
+      while !closed && replies.isEmpty && jobs.isEmpty && requested == nil { state.wait() }
+      if closed { state.unlock(); return }
+      if !replies.isEmpty {
+        state.unlock()
         try flush(session)
+        continue
+      }
+      let id = requested
+      requested = nil
+      let read = offered?.id == id ? offered?.read : nil
+      let job = id == nil ? jobs.removeFirst() : nil
+      answer = nil
+      cancelSending = false
+      let label = job.map { $0.urls.count == 1 ? $0.urls[0].lastPathComponent : "\($0.urls.count) items" }
+      _outgoing = Activity(label: label ?? "copied files")
+      state.unlock()
+      guard let urls = job?.urls ?? read?(), !urls.isEmpty,
+        id == nil || state.withLock({ offered?.id == id && !closed }) else {
+        state.withLock { _outgoing = nil }
+        if let id { try session.send(TransferRecord.expired(id).encoded) }
         continue
       }
       // Keep this Mac from idling to sleep during a long copy.
       let activity = ProcessInfo.processInfo.beginActivity(
         options: [.userInitiated, .idleSystemSleepDisabled], reason: "Sending files")
       defer { ProcessInfo.processInfo.endActivity(activity) }
-      let outcome = try deliver(job, session)
+      let outcome = try deliver(urls, session, paste: id, drop: job?.drop)
       state.withLock { _outgoing = nil }
       if let outcome { finished(outcome) }
     }
@@ -482,25 +637,32 @@ final class FileTransfer {
   private struct Rejected: Error {}
 
   // Nil if the channel closed first. The reader reports that.
-  private func deliver(_ urls: [URL], _ session: Session) throws -> Outcome? {
+  private func deliver(_ urls: [URL], _ session: Session, paste: UInt64?, drop: Drop?) throws -> Outcome? {
     func check() throws {
       try state.withLock {
         if closed { throw Fault.closed }
-        if cancelSending { throw Cancelled() }
         if answer != nil { throw Rejected() }
+        if cancelSending || (paste != nil && offered?.id != paste) { throw Cancelled() }
       }
     }
     var begun = false
     var label = ""
     do {
       let manifest = try TransferManifest(urls, check: check)
+      try check()
       label = manifest.label
       state.withLock {
         _outgoing = Activity(label: label, total: manifest.total)
         awaitingAnswer = true
       }
       begun = true
-      try session.send(TransferRecord.begin(total: manifest.total, label: label).encoded)
+      // A slow enumeration is no longer a live drop. Use ordinary Downloads
+      // rather than guessing which folder now occupies the same coordinates.
+      let point = drop.flatMap { ProcessInfo.processInfo.systemUptime - $0.at < 0.15 ? $0.point : nil }
+      let start = paste.map { TransferRecord.paste($0, total: manifest.total, label: label) }
+        ?? point.map { TransferRecord.drop($0, total: manifest.total, label: label) }
+        ?? .begin(total: manifest.total, label: label)
+      try session.send(start.encoded)
       for item in manifest.items {
         try flush(session)
         try check()
@@ -508,10 +670,7 @@ final class FileTransfer {
           try session.send(item.record.encoded)
           continue
         }
-        let file: FileHandle
-        do { file = try FileHandle(forReadingFrom: item.source) } catch {
-          throw TransferError("Couldn’t read \(path).")
-        }
+        let file = try item.openFile()
         defer { try? file.close() }
         try session.send(item.record.encoded)
         var left = size
@@ -538,10 +697,12 @@ final class FileTransfer {
       try session.send(TransferRecord.cancel.encoded)
       return outcome(label: label)
     } catch is Cancelled {
+      if let paste, !begun { try session.send(TransferRecord.expired(paste).encoded) }
       return try abandon(session, begun: begun, .cancelled)
     } catch let error as Fault {
       throw error
     } catch {
+      if let paste, !begun { try session.send(TransferRecord.expired(paste).encoded) }
       return try abandon(session, begun: begun, .failed(error.localizedDescription, sending: true))
     }
   }

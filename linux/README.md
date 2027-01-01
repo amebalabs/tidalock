@@ -45,7 +45,13 @@ Reverse requires one Wayland output with wlr-screencopy v3 and 32-bit BGRA or BG
 
 [Both](../README.md#share-the-clipboard-and-files) work in either direction while the session has control. The Mac’s settings decide what is on. Omarchy connects out to TCP 49383 and 49384, so no extra inbound firewall rule is needed.
 
-The clipboard needs a compositor with wlr-data-control, such as Hyprland. Text from the Mac stays available until Tidalock disconnects, or longer if you run a clipboard manager. Copies offering `x-kde-passwordManagerHint` are never sent.
+The clipboard needs a compositor with wlr-data-control, such as Hyprland. Copies from the Mac stay available until Tidalock disconnects, or longer if you run a clipboard manager. Copies offering `x-kde-passwordManagerHint` are never sent.
+
+With **Include Images** enabled on the Mac, Tidalock also shares still images offered as `image/png` (unreleased). Both ends must support images. File selections, including image files, still use file transfer.
+
+To paste files from the Mac (unreleased), enable **Transfer Files** and **Share Copied Files** on the Mac, then copy in Finder while connected. Run `tidalock --paste` in the destination directory or `tidalock --paste DIR` with an existing directory. Only the paste starts the transfer. Repeat to retry. This requires the updated desktop session as well as the updated CLI.
+
+To paste in the other direction (unreleased), enable the same two options on an updated Mac. Copy files or folders in a Wayland file manager that offers `text/uri-list`, then request the paste on the Mac. Text clipboard sharing can stay off. Only new copies while connected are eligible. Tidalock sends a random ID, not paths or names. It asks the file manager for the list and opens files only on paste. Only local `file:` URLs are supported. Copy again if the selection changes or you reconnect.
 
 Drop files on the viewer, or run `tidalock --send FILE...` while connected. Ctrl+C cancels. Received files go to the folder `xdg-user-dir DOWNLOAD` reports, or `~/Downloads`.
 
@@ -88,6 +94,8 @@ To time the codec and local capture, run
 cargo test --release bench:: -- --ignored --nocapture --test-threads=1
 RUSTFLAGS="-C target-cpu=native" cargo test --release bench:: -- --ignored --nocapture --test-threads=1
 ```
+
+For a dedicated headless Sway session, set `TIDALOCK_SWAY_HEADLESS=1` when starting reverse mode. This requires `swaymsg`, `SWAYSOCK` and exactly one active output named `HEADLESS-1`. It changes that output’s mode and scale; it does not create an output or take over physical monitors. In an isolated session with that topology you can run `TIDALOCK_SWAY_HEADLESS=1 DSS_HEADLESS=1 DSS_REVERSE=1 bash tests/smoke.sh`.
 
 In a disposable Wayland session with wl-clipboard, `cargo test --release clipboard:: -- --ignored` checks the clipboard against the real compositor. It replaces the clipboard contents.
 

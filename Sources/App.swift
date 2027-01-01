@@ -81,12 +81,19 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       input: screen && !viewOnly && AXIsProcessTrusted())
   }
   var active: Session?
+  var copyingScreenshot = false
   let remoteDesktopsMenu = NSMenu(title: "Remote Desktops")
   let remoteDesktopsItem = NSMenuItem()
+  lazy var viewerShortcut = ViewerShortcut { [weak self] in self?.switchDesktop() }
+  private var previousApp: NSRunningApplication?
   var viewer: Viewer? {
-    didSet { remoteDesktopsItem.isHidden = viewer?.controlsMac != true }
+    didSet {
+      remoteDesktopsItem.isHidden = viewer?.controlsMac != true
+      updateViewerShortcut()
+    }
   }
   var host: Host?
+  var inspector: ConnectionInspector?
   var generation = 0
   var idle = true
   var previous: Peer?
@@ -99,8 +106,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var statusItem: NSStatusItem?
   var updates: Updates?
   var relaunch = RelaunchState.consume()
-  var sleeping = false
-  var sessionInactive = false
+  var sleeping = false { didSet { updateViewerShortcut() } }
+  var sessionInactive = false { didSet { updateViewerShortcut() } }
   var displayWake = DisplayWake()
   var reconnectWindow: NSWindow?
   var reconnectDeadline: TimeInterval?
@@ -119,7 +126,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var configuring = false
 
   var started = Date()
-  var waiting = false
+  var waiting = false { didSet { updateViewerShortcut() } }
   func applicationDidFinishLaunching(_ notification: Notification) {
     Karabiner().capture(false)
     let bar = NSMenu()
@@ -161,6 +168,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     ).keyEquivalentModifierMask = [.command, .control]
     view.addItem(
       withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+    view.addItem(.separator())
+    view.command("Copy Remote Screenshot", self, #selector(copyRemoteScreenshot))
+    view.command("Connection Inspector", self, #selector(showInspector))
     installRemoteDesktops(in: bar)
     NSApp.mainMenu = bar
     window.title = "Tidalock"
@@ -183,6 +193,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       stack.widthAnchor.constraint(equalToConstant: 402),
     ])
     installMenu()
+    NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated(_:)),
+      name: NSWorkspace.didActivateApplicationNotification, object: nil)
     NSApp.servicesProvider = self
     restorePairing()
     if pairing != nil {
@@ -459,6 +471,40 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       if configuring && pairing != nil { window.makeKeyAndOrderFront(nil) }
     }
   }
+  func updateViewerShortcut() {
+    let available = viewer != nil && !waiting && !sleeping && !sessionInactive
+    viewerShortcut.update(available ? .selected(in: .standard) : .off)
+    if viewerShortcut.registered { rememberLocalApp(NSWorkspace.shared.frontmostApplication) }
+    else { previousApp = nil }
+  }
+
+  private func rememberLocalApp(_ app: NSRunningApplication?) {
+    guard let app, app.activationPolicy == .regular, app != .current else { return }
+    previousApp = app
+  }
+
+  @objc private func appActivated(_ note: Notification) {
+    guard viewerShortcut.registered else { return }
+    rememberLocalApp(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+  }
+
+  private func switchDesktop() {
+    guard let viewer, !waiting, !sleeping, !sessionInactive, !viewer.changingMode,
+      NSApp.modalWindow == nil, viewer.win.attachedSheet == nil else { return }
+    if NSApp.isActive && viewer.win.isKeyWindow {
+      // Let windowDidResignKey release remote keys and passthrough as usual.
+      // Closing the window would instead tear down an Omarchy connection.
+      if let previousApp, !previousApp.isTerminated {
+        NSApp.yieldActivation(to: previousApp)
+        if previousApp.activate(from: .current, options: []) { return }
+      }
+      NSApp.hide(nil)
+    } else {
+      rememberLocalApp(NSWorkspace.shared.frontmostApplication)
+      showApp()
+    }
+  }
+
   func applicationDidBecomeActive(_ note: Notification) {
     // Pasting right after switching to the viewer should use the latest copy.
     clipboard.sendChanges()
@@ -561,7 +607,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let offers = Offers(
       audio: canStream && audio.advertise(role),
       microphone: canStream && !microphoneSuspended && microphone.advertise(role),
-      clipboard: canShare && clipboard.enabled, files: canShare && files.enabled)
+      clipboard: canShare && clipboard.enabled && !clipboard.paused, files: canShare && files.enabled)
     do {
       try discovery.poll(role, ready: ready, offers: offers)
     } catch {
@@ -586,6 +632,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
       viewer?.updateTransferNotice(files.notice)
       viewer?.checkShortcutAccess()
       viewer?.reportActivity(away: viewerAway)
+      refreshInspector()
       // TCP keepalives detect a lost cable even when the desktop is still.
       // Discovery packets can be delayed while either app is in the background.
       if host?.stalled == true {
@@ -654,7 +701,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let wire = try incoming ?? Wire.connect(peer.ip, listen: false)
         let session = try Session(
           wire, identity: identity, peer: peer.info.key, host: incoming != nil, offerRate: offer,
-          offer4K: offer4K)
+          offer4K: offer4K, offerLiveMac: peer.info.liveMac == true)
         DispatchQueue.main.async {
           guard self.generation == token else {
             wire.stop()
@@ -792,6 +839,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if let sessionActivity { ProcessInfo.processInfo.endActivity(sessionActivity) }
     sessionActivity = nil
     let old = active
+    inspector?.close()
+    inspector = nil
     audio.stop()
     microphone.stop(resetRoute: true)
     clipboard.stop()
