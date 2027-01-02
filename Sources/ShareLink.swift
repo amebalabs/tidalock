@@ -306,23 +306,69 @@ final class FilesLink: ShareLink {
 }
 
 extension Controller {
-  func fileItems(_ menu: NSMenu) {
-    guard active != nil, !waiting, host?.controlEnabled ?? viewer?.surface.canControl == true else { return }
+  private var canChangeSharing: Bool {
+    active != nil && !waiting && (host?.controlEnabled ?? viewer?.surface.canControl == true)
+      && settingsState.sharingReason == nil
+  }
+
+  func sharingItems(_ menu: NSMenu) {
+    guard canChangeSharing else {
+      if clipboard.paused { menu.command("Resume Text & Image Sharing", self, #selector(toggleClipboardPause)) }
+      return
+    }
     if let progress = files.progress {
-      menu.addItem(withTitle: progress, action: nil, keyEquivalent: "")
+      menu.addItem(.sectionHeader(title: progress))
       menu.command("Cancel Transfer", self, #selector(cancelTransfer))
-    } else if let result = files.result {
-      menu.addItem(withTitle: result, action: nil, keyEquivalent: "")
     }
     menu.command("Send Files…", self, #selector(chooseFiles))
+    let board = menu.submenu(clipboard.paused ? "Clipboard (Paused)" : "Clipboard")
+    // Enabling the parent restores the saved image preference as well.
+    let text = clipboard.allowImages ? "Share Text & Images" : "Share Text"
+    board.command(text, self, #selector(toggleTextSharing)).state = clipboard.enabled ? .on : .off
+    let images = board.command("Include Images", self, #selector(toggleImageSharing))
+    images.indentationLevel = 1
+    images.state = clipboard.allowImages ? .on : .off
+    let copies = board.command("Share Copied Files", self, #selector(toggleCopiedFiles))
+    copies.state = files.shareCopies ? .on : .off
+    if !files.enabled { copies.toolTip = "Turn on Transfer Files in Settings → Clipboard & Files first." }
+    if clipboard.enabled {
+      board.separate()
+      board.command(clipboard.paused ? "Resume Text & Image Sharing" : "Pause Text & Image Sharing",
+                    self, #selector(toggleClipboardPause))
+    }
     if files.availableCopy != nil {
       let from = request?.info.adaptive == true ? "Omarchy" : "Other Mac"
-      menu.command("Paste Files from \(from)…", self, #selector(pasteFiles))
+      board.command("Paste Files from \(from)…", self, #selector(pasteFiles))
     }
-    if !files.received.isEmpty {
-      menu.command("Show Received Files", self, #selector(showReceivedFiles))
+    if !files.received.isEmpty { board.command("Show Received Files", self, #selector(showReceivedFiles)) }
+    if !files.busy, let result = files.result {
+      board.separate()
+      board.addItem(.sectionHeader(title: result))
     }
-    menu.addItem(.separator())
+  }
+
+  @objc func toggleTextSharing() {
+    guard canChangeSharing else { return }
+    setSharing(clipboard, enabled: !clipboard.enabled)
+  }
+  @objc func toggleImageSharing() {
+    guard canChangeSharing, clipboard.enabled else { return }
+    setImageSharing(!clipboard.allowImages)
+  }
+  @objc func toggleCopiedFiles() {
+    guard canChangeSharing, files.enabled, !files.busy else { return }
+    setCopiedFiles(!files.shareCopies)
+  }
+
+  func setImageSharing(_ enabled: Bool) {
+    clipboard.stop()
+    UserDefaults.standard.set(enabled, forKey: ClipboardSync.imagesPreference)
+    settings?.refresh()
+  }
+
+  func setCopiedFiles(_ enabled: Bool) {
+    files.setCopySharing(enabled)
+    settings?.refresh()
   }
 
   @objc func pasteFiles() {
@@ -511,15 +557,8 @@ final class SharingPane: SettingsPane {
   }
 
   @objc private func toggleClipboard() { app.setSharing(app.clipboard, enabled: clipboard.state == .on) }
-  @objc private func toggleImages() {
-    app.clipboard.stop()
-    UserDefaults.standard.set(images.state == .on, forKey: ClipboardSync.imagesPreference)
-    app.settings?.refresh()
-  }
-  @objc private func toggleCopies() {
-    app.files.setCopySharing(copies.state == .on)
-    app.settings?.refresh()
-  }
+  @objc private func toggleImages() { app.setImageSharing(images.state == .on) }
+  @objc private func toggleCopies() { app.setCopiedFiles(copies.state == .on) }
   @objc private func toggleDrops() {
     UserDefaults.standard.set(drops.state == .on, forKey: FilesLink.dropPreference)
     app.settings?.refresh()

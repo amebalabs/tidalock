@@ -3,26 +3,14 @@ import CryptoKit
 import OSLog
 import ServiceManagement
 
-extension NSMenu {
-  func submenu(_ title: String) -> NSMenu {
-    let child = NSMenu(title: title)
-    addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = child
-    return child
-  }
-
-  @discardableResult
-  func command(_ title: String, _ target: AnyObject, _ action: Selector, key: String = "") -> NSMenuItem {
-    let item = addItem(withTitle: title, action: action, keyEquivalent: key)
-    item.target = target
-    return item
-  }
-}
-
 extension Controller: NSMenuDelegate, NSMenuItemValidation {
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     switch item.action {
     case #selector(copyRemoteScreenshot): return screenshotSource != nil
     case #selector(showInspector): return !waiting && (viewer != nil || host != nil)
+    case #selector(desktopAction(_:)): return desktopMenu.connected && !desktopMenu.pending && !recovery.paused
+    case #selector(toggleImageSharing), #selector(toggleClipboardPause): return clipboard.enabled
+    case #selector(toggleCopiedFiles): return files.enabled && !files.busy
     case #selector(choose): return idle && !blocked
     case #selector(forget): return pairing != nil
     case #selector(remoteDesktopAction(_:)): return viewer?.canSendDesktopAction == true
@@ -93,30 +81,30 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
       if let viewer, viewer.controlsMac { populateRemoteDesktops(menu, viewer: viewer) }
       return
     }
-    if pairing?.role == .secondary, desktopMenu.connected { desktopItems(menu) }
-    if configuring && viewer != nil { add("Set Up Mac Sharing…", #selector(showSharingSetup)) }
+    let linked = pairing?.role == .secondary && desktopMenu.connected
+    let mode = linked ? desktopMode : nil
     @discardableResult
     func add(_ title: String, _ selector: Selector) -> NSMenuItem {
       menu.command(title, self, selector)
     }
-    if canConfigureAudio, let audioHeading { menu.addItem(.sectionHeader(title: audioHeading)) }
-    if viewer == nil || role != .secondary {
+    if linked {
+      desktopItems(menu, mode: mode)
+    } else if let audioHeading {
+      menu.addItem(.sectionHeader(title: audioHeading))
+    }
+    if viewer == nil || !linked {
       add(viewer == nil ? "Open Tidalock" : "Show Remote Desktop", #selector(showApp))
     }
+    if configuring && viewer != nil { add("Set Up Mac Sharing…", #selector(showSharingSetup)) }
     if case .sending = microphone.status {
       add("Stop Sending Microphone", #selector(stopSendingMicrophone))
     }
-    if viewer != nil { add("Copy Remote Screenshot", #selector(copyRemoteScreenshot)) }
-    if !waiting, viewer != nil || host != nil { add("Connection Inspector", #selector(showInspector)) }
-    if clipboard.enabled, pairing != nil {
-      add(clipboard.paused ? "Resume Text & Image Sharing" : "Pause Text & Image Sharing",
-          #selector(toggleClipboardPause))
+    if viewer != nil || host != nil || clipboard.paused {
+      menu.separate()
+      if viewer != nil { add("Copy Screenshot", #selector(copyRemoteScreenshot)) }
+      sharingItems(menu)
     }
-    fileItems(menu)
-    if pairing != nil {
-      add(recovery.paused ? "Resume" : "Pause", #selector(togglePause))
-      menu.addItem(.separator())
-    }
+    menu.separate()
     if let viewer, viewer.controlsMac {
       populateRemoteDesktops(menu.submenu(remoteDesktopsMenu.title), viewer: viewer)
       if AXIsProcessTrusted() {
@@ -126,18 +114,18 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
         add(accessibilityTitle, #selector(enableSystemShortcuts))
       }
     }
-    if let viewer, viewer.supportsPassthrough {
-      let enabled = UserDefaults.standard.omarchyPassthrough
-      add("Keyboard Passthrough to Omarchy", #selector(togglePassthrough)).state = enabled ? .on : .off
-      if viewer.surface.passthrough || viewer.surface.keyboardReleased {
-        let title = viewer.surface.keyboardReleased ? "Resume Keyboard Passthrough" : "Release Keyboard to This Mac"
-        let item = add(title, #selector(toggleKeyboardRelease))
-        item.keyEquivalent = "\u{1b}"
-        item.keyEquivalentModifierMask = [.control, .option]
-      }
-      if enabled && !AXIsProcessTrusted() {
-        add(accessibilityTitle, #selector(enableSystemShortcuts))
-      }
+    if let viewer, viewer.supportsPassthrough, viewer.surface.passthrough || viewer.surface.keyboardReleased {
+      let title = viewer.surface.keyboardReleased ? "Resume Keyboard Passthrough" : "Release Keyboard to This Mac"
+      let item = add(title, #selector(toggleKeyboardRelease))
+      item.keyEquivalent = "\u{1b}"
+      item.keyEquivalentModifierMask = [.control, .option]
+    }
+    if !waiting, viewer != nil || host != nil { add("Connection Inspector", #selector(showInspector)) }
+    if linked && !recovery.paused && (mode != nil || waiting) {
+      add("Disconnect", #selector(desktopAction(_:))).tag = 0
+    }
+    if pairing != nil, mode == nil || recovery.paused {
+      add(recovery.paused ? "Resume Automatic Connections" : "Pause Automatic Connections", #selector(togglePause))
     }
     if role == .secondary, pairing != nil, viewer == nil {
       let lock = add("Lock This Mac on Disconnect", #selector(toggleDisconnectLock))
@@ -149,10 +137,9 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
       item.state = UserDefaults.standard.bool(forKey: SharingPower.key) ? .on : .off
       item.toolTip = "Prevent idle sleep while ready to share. Wake the display for a paired virtual desktop."
     }
-    if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) }
-    add("Settings…", #selector(showSettings))
-    menu.addItem(.separator())
-    add("Quit Tidalock", #selector(quit))
+    menu.separate()
+    menu.command("Settings…", self, #selector(showSettings), key: ",")
+    menu.command("Quit Tidalock", self, #selector(quit), key: "q")
   }
   @objc func toggleDisconnectLock() {
     guard role == .secondary, pairing != nil, viewer == nil else { return }

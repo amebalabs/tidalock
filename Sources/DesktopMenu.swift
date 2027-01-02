@@ -72,58 +72,45 @@ final class DesktopMenu {
 }
 
 extension Controller {
-  func desktopItems(_ menu: NSMenu) {
+  var desktopMode: DesktopMode? {
+    if let control = active?.reverseControl { return control ? .control : .viewOnly }
+    if let host { return host.session.nativeDisplay ? .builtIn : .virtual }
+    return nil
+  }
+
+  func desktopItems(_ menu: NSMenu, mode: DesktopMode?) {
     let link = desktopMenu
-    let mode: Int
-    if let control = active?.reverseControl { mode = control ? 3 : 4 }
-    else if let host { mode = host.session.nativeDisplay ? 1 : 2 }
-    else { mode = 0 }
     let status: String
     if recovery.paused { status = "Sharing paused" }
-    else if configuring && mode == 0 { status = "Mac sharing needs permission" }
+    else if configuring && mode == nil { status = "Mac sharing needs permission" }
     else if link.pending { status = "Waiting for Omarchy…" }
     else if let notice = link.notice { status = notice }
     else if waiting { status = "Connecting…" }
-    else if mode == 0 { status = link.connected ? "Connected · Thunderbolt" : "Waiting for Omarchy…" }
-    else { status = ["", "Sharing built-in display", "Sharing virtual 5K", "Viewing Omarchy · Control", "Viewing Omarchy · View only"][mode] }
-
-    func item(_ title: String, _ symbol: String, _ action: Selector?) -> NSMenuItem {
-      let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-      entry.target = self
-      entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-      return entry
-    }
-    _ = item(status, mode == 0 ? "bolt" : "bolt.fill", nil)
-    if let viewer {
-      _ = item("Show Omarchy", "macwindow", #selector(showApp))
-      _ = item(viewer.win.styleMask.contains(.fullScreen) ? "Exit Full Screen" : "Enter Full Screen",
-               "arrow.up.left.and.arrow.down.right", #selector(desktopFullscreen))
-    }
-    if !recovery.paused {
-      let choices = [
-        ("Disconnect", "stop.circle"),
-        ("Share Built-in Display", "laptopcomputer"),
-        ("Share Virtual 5K Display", "display"),
-        ("Control Omarchy", "keyboard"),
-        ("View Omarchy", "eye")
-      ]
-      for i in [1, 2, 3, 4, 0] {
-        if i == 1 || i == 3 || i == 0 { menu.addItem(.separator()) }
-        let localCapture = i == 1 || i == 2
-        let enabled = link.connected && !link.pending && (i == 0 || i != mode)
-          && (!localCapture || !configuring)
-        let entry = item(choices[i].0, choices[i].1, enabled ? #selector(desktopAction(_:)) : nil)
-        entry.tag = i
-        if i != 0 && i == mode { entry.state = .on }
+    else {
+      switch mode {
+      case .builtIn: status = "Sharing Built-in Display"
+      case .virtual: status = "Sharing Virtual 5K Display"
+      case .control, .viewOnly:
+        let extent = viewer?.surface.extent
+        let size = extent == .fiveK ? "5K" : extent == .fourK ? "4K" : nil
+        status = ["Omarchy", size, mode == .control ? "Control" : "View Only"]
+          .compactMap { $0 }.joined(separator: " · ")
+      case nil: status = "Omarchy · Connected"
       }
     }
-    menu.addItem(.separator())
-  }
-  @objc func togglePassthrough() {
-    guard let viewer, viewer.supportsPassthrough else { return }
-    UserDefaults.standard.omarchyPassthrough.toggle()
-    viewer.updateShortcuts()
-    settings?.refresh()
+    menu.addItem(.sectionHeader(title: status))
+    if let viewer {
+      menu.command("Show Omarchy", self, #selector(showApp))
+      menu.command(viewer.win.styleMask.contains(.fullScreen) ? "Exit Full Screen" : "Enter Full Screen",
+                   self, #selector(desktopFullscreen))
+    }
+    guard !recovery.paused else { return }
+    let choices = menu.desktopChoices(current: mode, pending: link.pending, configuring: configuring,
+                                      target: self, action: #selector(desktopAction(_:)))
+    if mode != nil {
+      choices.separate()
+      choices.command("Pause Automatic Connections", self, #selector(togglePause))
+    }
   }
   @objc func toggleKeyboardRelease() { viewer?.toggleKeyboardRelease() }
   @objc func setupKarabiner() {

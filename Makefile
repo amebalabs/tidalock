@@ -66,7 +66,7 @@ build/DriverTests: Tests/DriverTests.c Makefile
 	@mkdir -p build
 	clang -target arm64-apple-macos14.0 -Wall -Wextra -O2 -framework CoreFoundation $< -o $@
 
-TEST_SOURCES := $(CORE) Sources/Presentation.swift Sources/Performance.swift Sources/ViewerShortcut.swift Sources/ConnectionStats.swift Sources/ViewerResolution.swift Sources/CursorShape.swift Sources/DisconnectLock.swift
+TEST_SOURCES := $(CORE) Sources/StatusMenu.swift Sources/Presentation.swift Sources/Performance.swift Sources/ViewerShortcut.swift Sources/ConnectionStats.swift Sources/ViewerResolution.swift Sources/CursorShape.swift Sources/DisconnectLock.swift
 build/Tests: build/AudioRing.o build/Tiles.o $(TEST_SOURCES) Tests/*.swift
 	@mkdir -p build
 	swiftc -target arm64-apple-macos14.0 -swift-version 5 -whole-module-optimization -O -import-objc-header Sources/Virtual.h $(TEST_SOURCES) build/AudioRing.o build/Tiles.o Tests/*.swift -o $@

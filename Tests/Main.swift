@@ -185,6 +185,7 @@ func pixels() throws {
     try testSettings()
     testDockIcon()
     testStatusIcon()
+    testStatusMenu()
     testMainDisplay()
     try inputs()
     print("PASS pointer, key, drag, scroll axes, phases, momentum, invalid ranges")
