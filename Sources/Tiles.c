@@ -684,7 +684,16 @@ bool DSSDecodeExtent(const void *packet, size_t count, void *output,
   }
   if (!previous && records != rows * cols)
     return false;
-  dispatch_apply_f(rows, DISPATCH_APPLY_AUTO, &d, decodeRow);
+  // A caret edit often leaves only one row of work. Include stale repairs
+  // in the decision: an older output buffer may need many more rows.
+  int first = 0;
+  while (first < rows && !(d.rows[first].changes | stale[first])) ++first;
+  int next = first + 1;
+  while (next < rows && !(d.rows[next].changes | stale[next])) ++next;
+  if (next < rows)
+    dispatch_apply_f(rows, DISPATCH_APPLY_AUTO, &d, decodeRow);
+  else if (first < rows)
+    decodeRow(&d, first);
   for (int i = 0; i < rows; ++i) {
     if (d.rows[i].invalid)
       return false;

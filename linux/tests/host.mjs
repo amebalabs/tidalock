@@ -82,8 +82,10 @@ net.createServer(async socket=>{
     assert.deepEqual(await receive(),Buffer.from([82,69,86,49,0]))
     if(process.env.DSS_HEADLESS){
       // Only run in a disposable compositor with no active physical outputs.
-      for(const [w,h,hz,first] of [[2940,1912,60,true],[3024,1964,120,false],[6016,3384,60,false]]){
-        const mode=join([Buffer.from('MODE'),Buffer.of(w>>8,w&255,h>>8,h&255,2,hz)])
+      const requests=[[2940,1912,60,2],[3024,1964,120,2],[1512,982,120,1],[3024,1964,120,2],[6016,3384,60,2]]
+      for(const [i,[w,h,hz,scale]] of requests.entries()){
+        const first=i===0
+        const mode=join([Buffer.from('MODE'),Buffer.of(w>>8,w&255,h>>8,h&255,scale,hz)])
         send(first?join([Buffer.of(0),mode]):mode)
         const header=join([Buffer.from('SIZE'),mode.subarray(4,8)])
         async function frame(){
@@ -110,7 +112,7 @@ net.createServer(async socket=>{
         }
         assert.equal(offset,packet.length)
         send(Buffer.of(0))
-        console.log('PASS: authenticated headless keyframe',w,h,hz)
+        console.log('PASS: authenticated headless keyframe',w,h,hz,scale+'×')
       }
       socket.end(()=>process.exit(0))
       return

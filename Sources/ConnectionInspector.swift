@@ -52,16 +52,26 @@ final class ConnectionInspector {
     note("Still desktops can show 0 fps. TCP round trip measures the connection, not input lag.")
     if let policy = viewer?.resolution?.policy {
       let modes = NSPopUpButton(frame: .zero, pullsDown: false)
-      modes.addItems(withTitles: ViewerResolution.Policy.allCases.map(\.title))
-      modes.selectItem(at: policy.rawValue)
       let mac = viewer?.surface.session?.liveMac == true
+      for choice in ViewerResolution.Policy.choices(mac: mac) {
+        modes.addItem(withTitle: choice.title)
+        modes.lastItem?.tag = choice.rawValue
+      }
+      modes.selectItem(withTag: policy.rawValue)
       let title = mac ? "Stream resolution" : "Omarchy resolution"
       modes.setAccessibilityLabel(title)
       modes.target = self
       modes.action = #selector(selectResolution(_:))
       stack.addArrangedSubview(NSStackView(views: [NSTextField(labelWithString: title + ":"), modes]))
       note(mac ? "Only the picture changes size. The other Mac’s workspace stays in place."
-        : "Only the virtual display changes size. Physical monitors keep their own resolution.")
+        : "1× keeps the workspace size with less detail and less work per frame. Physical monitors keep their own resolution.")
+    }
+    if let presenter = viewer?.surface.presenter {
+      let button = NSButton(checkboxWithTitle: "Reduce Display Latency", target: self,
+                            action: #selector(changeDisplaySync(_:)))
+      button.state = presenter.layer.displaySyncEnabled ? .off : .on
+      stack.addArrangedSubview(button)
+      note("Turns off display sync for this session. Motion may look uneven or tear. Metal can present more frames than the screen shows.")
     }
     copyButton.target = self
     copyButton.action = #selector(copyReport)
@@ -106,10 +116,23 @@ final class ConnectionInspector {
     for (field, row) in zip(values, rows) where field.stringValue != row.1 { field.stringValue = row.1 }
     let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
     report = (["Tidalock \(version)"] + rows.map { "\($0.0): \($0.1)" }).joined(separator: "\n")
+    if let presenter = viewer?.surface.presenter {
+      report += "\nDisplay sync: " + (presenter.layer.displaySyncEnabled ? "On" : "Off")
+    }
+  }
+
+  @objc private func changeDisplaySync(_ sender: NSButton) {
+    guard let viewer, let presenter = viewer.surface.presenter else { return }
+    presenter.layer.displaySyncEnabled = sender.state != .on
+    // Restart the interval rather than mix timings from both presentation modes.
+    if let sample = viewer.statistics(at: FrameRate.time) {
+      previous = sample
+      display(sample.rows(since: nil))
+    }
   }
 
   @objc private func selectResolution(_ sender: NSPopUpButton) {
-    guard let policy = ViewerResolution.Policy(rawValue: sender.indexOfSelectedItem) else { return }
+    guard let tag = sender.selectedItem?.tag, let policy = ViewerResolution.Policy(rawValue: tag) else { return }
     viewer?.setResolution(policy)
   }
 

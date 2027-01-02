@@ -19,6 +19,20 @@ Disconnect and run `systemctl --user restart tidalock-menu` after edits. Pin an 
 
 Choosing a new role or **Forget Computer** on the Mac discards its pairing. Omarchy then reports that the Mac no longer accepts this PC and stops retrying. Choose **Forget Mac and pair again** in the Tidalock menu, or run `~/.local/lib/tidalock/tidalockctl forget`. Then choose **Built-in display** and confirm **Pair & Allow** on the Mac.
 
+## Automate the Omarchy menu
+
+With the desktop integration installed, use these commands in your logged-in user session. They manage the same services as the menu; they do not control manual foreground processes.
+
+```sh
+tidalock status                 # control live · menu linked
+tidalock status --json          # mode, phase and link; no names, keys or addresses
+tidalock connect control        # only if no desktop is active or retrying
+tidalock switch view            # replace the current desktop, including retries
+tidalock disconnect             # stop the desktop and retries; keep the menu link
+```
+
+Choose `control` or `view` to share Omarchy with the paired Mac, or `built-in` or `virtual` to view the Mac. `connect` exits with status 75 if a managed desktop is busy. Starting a service is not confirmation of video: wait for `phase` to become `live`. Status reads the widget’s last reported state. `mode` is null when idle. `link` describes the separate menu connection.
+
 ## Choose a direction
 
 If macOS blocks broadcast discovery, add `--peer 169.254.10.2` to any command below, substituting the current Thunderbolt Bridge IPv4 address. This requires a saved pairing and the Tidalock Mac app. The client sends its identity directly and authenticates the Mac against the saved public key.
@@ -36,6 +50,8 @@ Close the current viewer before changing directions. Keep the MacBook open for n
 ### Headless Omarchy
 
 With current builds on both ends, use either reverse mode from a paired Mac while Omarchy is logged in. With no active monitor, Tidalock uses Hyprland’s runtime Lua API (`hyprctl eval`, tested on 0.57.2) to create a headless output named `TIDALOCK`. It leaves your configuration files alone. The output survives disconnects and follows the viewer’s screen, including Retina backing scale. A monitor hotplug retires the virtual output and the menu service retries the connection. A Hyprland config reload can clear runtime rules. Reconnect to reapply them.
+
+**Match Display at 1×** in the Mac’s Connection Inspector keeps the same logical workspace on a Retina display while reducing the pixel count. When the Mac reports that the viewer is fully obscured, the Linux host limits preview updates to about five per second. It returns to normal on a visibility report, or after 12 seconds without another hidden report.
 
 The target is 24–120 Hz, capped by `--hz`. Actual frame rate depends on capture, encoding and link speed. Mac modes over 8192 pixels per axis or 33,554,432 pixels total are scaled down proportionally. An existing physical monitor keeps its own mode and must fit those limits. With a v0.1.0 peer, reverse requires a 5120 × 2880 output and targets 60 Hz.
 
@@ -95,13 +111,17 @@ cargo test --release bench:: -- --ignored --nocapture --test-threads=1
 RUSTFLAGS="-C target-cpu=native" cargo test --release bench:: -- --ignored --nocapture --test-threads=1
 ```
 
+Reverse capture accepts 8-bit XRGB/ARGB and XBGR/ABGR Wayland buffers, including GPU-backed Sway outputs. The encoder converts red-first pixels only in outgoing tile payloads; it does not convert an entire frame for each small update.
+
+On an AMD Linux host with a single AMD GPU at `/dev/dri/renderD128`, try `TIDALOCK_AMD_CAPTURE=1 tidalock --reverse` for a session. This experimental path requests a linear DMA-BUF in CPU-cacheable system memory instead of compositor readback into shared memory. It works with either reverse mode. Look for `Using cacheable AMD DMA-BUF capture` on stderr. Missing support, rejected imports or synchronization failures fall back to shared memory on the same output. Omit the variable to use the default shared-memory path. No additional privileges are needed; do not change device permissions. Test on a disposable desktop first: compositor, driver and memory placement affect performance.
+
 For a dedicated headless Sway session, set `TIDALOCK_SWAY_HEADLESS=1` when starting reverse mode. This requires `swaymsg`, `SWAYSOCK` and exactly one active output named `HEADLESS-1`. It changes that output’s mode and scale; it does not create an output or take over physical monitors. In an isolated session with that topology you can run `TIDALOCK_SWAY_HEADLESS=1 DSS_HEADLESS=1 DSS_REVERSE=1 bash tests/smoke.sh`.
 
 In a disposable Wayland session with wl-clipboard, `cargo test --release clipboard:: -- --ignored` checks the clipboard against the real compositor. It replaces the clipboard contents.
 
 Smoke tests use isolated network namespaces, Node, Xvfb, xauth, xdotool, ImageMagick, iproute2 and a writable TMPDIR. The reverse test captures a real 5K Wayland frame and sends it to a local disposable peer. The Wayland viewer test briefly opens a window. Forward tests deliberately corrupt the final record to check authentication.
 
-Only in a disposable Hyprland session with no active monitor except FALLBACK or TIDALOCK, run `DSS_HEADLESS=1 DSS_REVERSE=1 bash tests/smoke.sh`. It creates a virtual display and verifies three authenticated keyframes through 6K on one connection.
+Only in a disposable Hyprland session with no active monitor except FALLBACK or TIDALOCK, run `DSS_HEADLESS=1 DSS_REVERSE=1 bash tests/smoke.sh`. It creates a virtual display and verifies five authenticated keyframes through 6K, including switching from 2× to 1× and back on one connection.
 
 For a cross-platform codec check, build linux/tests/native.c on the Mac with `clang -O2 -I Sources Sources/Tiles.c linux/tests/native.c -lcompression -o build/native-fixture`. Save its binary stdout to a file and pass the file path on Linux as `DSS_FIXTURE=/path/to/frames cargo test --release c_encoder_fixture -- --ignored`.
 

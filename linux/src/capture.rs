@@ -24,6 +24,8 @@ use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1 as Manager,
 };
 
+mod amd;
+
 // Bound how long missing or incomplete damage can leave the viewer stale. Stay
 // below the 500 ms after which Hyprland announces that sharing has stopped.
 const RESCAN: Duration = Duration::from_millis(400);
@@ -45,6 +47,8 @@ pub struct State {
     request: u64,
     damage: Vec<Damage>,
     format: Option<(wl_shm::Format, u32, u32, u32)>,
+    dma_format: Option<(u32, u32, u32)>,
+    imported: Option<Result<wl_buffer::WlBuffer>>,
     done: bool,
     ready: bool,
     failed: bool,
@@ -88,6 +92,13 @@ impl Dispatch<Frame, u64> for State {
                 height,
                 stride,
             } => s.format = Some((f, width, height, stride)),
+            frame::Event::LinuxDmabuf {
+                format,
+                width,
+                height,
+            } => {
+                s.dma_format = Some((format, width, height));
+            }
             frame::Event::BufferDone => s.done = true,
             frame::Event::Ready { .. } => s.ready = true,
             frame::Event::Failed => s.failed = true,
@@ -111,7 +122,6 @@ impl Dispatch<Frame, u64> for State {
 }
 struct Pending {
     frame: Frame,
-    since: Instant,
     with_damage: bool,
 }
 pub struct Capture {
@@ -120,11 +130,15 @@ pub struct Capture {
     // Damage is relative to an earlier copy, so the first one must be complete.
     primed: bool,
     damage_works: bool,
+    // Include encoding, pacing and hidden-preview waits in the idle budget.
+    last_ready: Instant,
     scanned: Instant,
     queue: EventQueue<State>,
     output: wl_output::WlOutput,
     manager: Manager,
     shm: wl_shm::WlShm,
+    dma: Option<amd::Manager>,
+    linear: Option<amd::Linear>,
     buffer: Option<(
         wl_buffer::WlBuffer,
         memmap2::Mmap,
@@ -136,9 +150,10 @@ pub struct Capture {
 }
 impl Capture {
     pub fn new() -> Result<Self> {
-        Self::with(&Connection::connect_to_env()?)
+        let amd = std::env::var_os("TIDALOCK_AMD_CAPTURE").is_some_and(|v| v == "1");
+        Self::with(&Connection::connect_to_env()?, amd)
     }
-    fn with(conn: &Connection) -> Result<Self> {
+    fn with(conn: &Connection, amd: bool) -> Result<Self> {
         let (globals, queue) = registry_queue_init::<State>(conn)?;
         let q = queue.handle();
         let outputs: Vec<_> = globals
@@ -158,6 +173,11 @@ impl Capture {
             .bind(&q, 3..=3, ())
             .context("Wayland screencopy v3 required")?;
         let shm = globals.bind(&q, 1..=1, ())?;
+        let dma = if amd {
+            globals.bind(&q, 3..=3, ()).ok()
+        } else {
+            None
+        };
         Ok(Self {
             state: State {
                 output_id: outputs[0].name,
@@ -166,11 +186,14 @@ impl Capture {
             pending: None,
             primed: false,
             damage_works: true,
+            last_ready: Instant::now(),
             scanned: Instant::now(),
             queue,
             output,
             manager,
             shm,
+            dma,
+            linear: None,
             buffer: None,
         })
     }
@@ -179,15 +202,42 @@ impl Capture {
     /// the compositor and the next call picks it up.
     pub fn grab(&mut self, cursor: bool, wait: Duration) -> Result<Option<Image<'_>>> {
         let deadline = Instant::now() + wait;
+        let ready = match self.wait_for_copy(cursor, deadline) {
+            Err(e) if self.dma.is_some() && !self.state.removed => {
+                // Keep the authenticated session on the exact same output. A
+                // lost compositor connection or unplug still ends the stream.
+                eprintln!("AMD capture unavailable: {e}. Using shared memory.");
+                self.finish();
+                self.linear = None;
+                if let Some((buffer, ..)) = self.buffer.take() {
+                    buffer.destroy();
+                }
+                self.dma.take().unwrap().destroy();
+                self.primed = false;
+                self.damage_works = true;
+                self.wait_for_copy(cursor, deadline)?
+            }
+            result => result?,
+        };
+        if !ready {
+            return Ok(None);
+        }
+        let with_damage = self.finish().is_some_and(|p| p.with_damage);
+        self.primed = true;
+        self.last_ready = Instant::now();
+        Ok(Some(self.image(with_damage)))
+    }
+
+    fn wait_for_copy(&mut self, cursor: bool, deadline: Instant) -> Result<bool> {
         // Moving a hardware cursor changes the captured image without damage.
-        let mut with_damage = !cursor && self.primed && self.damage_works;
+        let with_damage =
+            !cursor && self.primed && self.damage_works && self.last_ready.elapsed() < RESCAN;
         if self
             .pending
             .as_ref()
-            .is_some_and(|p| p.with_damage && (!with_damage || p.since.elapsed() >= RESCAN))
+            .is_some_and(|p| p.with_damage && !with_damage)
         {
             self.finish();
-            with_damage = false;
         }
         if self.pending.is_none() {
             self.request(cursor, with_damage)?;
@@ -205,13 +255,21 @@ impl Capture {
                 self.request(cursor, false)?;
             }
             if !self.dispatch(deadline)? {
-                return Ok(None);
+                return Ok(false);
             }
         }
-        let with_damage = self.finish().is_some_and(|p| p.with_damage);
         ensure!(!self.state.inverted, "Screen capture inverted");
-        self.primed = true;
-        let (_, map, _, w, h, stride) = self.buffer.as_ref().unwrap();
+        if let Some(linear) = self.linear.as_mut() {
+            linear.begin_read()?;
+            if !self.primed {
+                eprintln!("Using cacheable AMD DMA-BUF capture");
+            }
+        }
+        Ok(true)
+    }
+
+    fn image(&mut self, with_damage: bool) -> Image<'_> {
+        let (_, map, format, w, h, stride) = self.buffer.as_ref().unwrap();
         let partial = with_damage
             && self.scanned.elapsed() < RESCAN
             && !self.state.damage.is_empty()
@@ -224,13 +282,14 @@ impl Capture {
         if !partial {
             self.scanned = Instant::now();
         }
-        Ok(Some(Image {
+        Image {
             pixels: map,
+            red_first: matches!(format, wl_shm::Format::Xbgr8888 | wl_shm::Format::Abgr8888),
             width: *w as usize,
             height: *h as usize,
             pitch: *stride as usize,
             damage: partial.then_some(&self.state.damage),
-        }))
+        }
     }
 
     fn finish(&mut self) -> Option<Pending> {
@@ -255,13 +314,38 @@ impl Capture {
         let frame =
             self.manager
                 .capture_output(cursor.into(), &self.output, &q, self.state.request);
+        let deadline = Instant::now() + Duration::from_secs(2);
         while !self.state.done && !self.state.failed && !self.state.removed {
-            self.queue.blocking_dispatch(&mut self.state)?;
+            if Instant::now() >= deadline || !self.dispatch(deadline)? {
+                frame.destroy();
+                anyhow::bail!("Capture format negotiation timed out");
+            }
         }
         if self.state.failed || self.state.removed {
             frame.destroy();
             anyhow::bail!("The shared output is unavailable");
         }
+        let prepared = if self.dma.is_some() {
+            self.prepare_dma()
+        } else {
+            self.prepare_shm()
+        };
+        if let Err(e) = prepared {
+            frame.destroy();
+            return Err(e);
+        }
+        let buffer = &self.buffer.as_ref().unwrap().0;
+        if with_damage {
+            frame.copy_with_damage(buffer);
+        } else {
+            frame.copy(buffer);
+        }
+        self.pending = Some(Pending { frame, with_damage });
+        Ok(())
+    }
+
+    fn prepare_shm(&mut self) -> Result<()> {
+        let q = self.queue.handle();
         let (format, w, h, stride) = self
             .state
             .format
@@ -271,7 +355,13 @@ impl Capture {
             "Invalid capture {w}×{h} stride {stride}"
         );
         ensure!(
-            matches!(format, wl_shm::Format::Argb8888 | wl_shm::Format::Xrgb8888),
+            matches!(
+                format,
+                wl_shm::Format::Argb8888
+                    | wl_shm::Format::Xrgb8888
+                    | wl_shm::Format::Abgr8888
+                    | wl_shm::Format::Xbgr8888
+            ),
             "Unsupported frame format {format:?}"
         );
         if self.buffer.is_none() {
@@ -285,21 +375,11 @@ impl Capture {
             let map = unsafe { memmap2::Mmap::map(&file)? };
             self.buffer = Some((buffer, map, format, w, h, stride));
         }
-        let (buffer, _, old, ow, oh, os) = self.buffer.as_ref().unwrap();
+        let (_, _, old, ow, oh, os) = self.buffer.as_ref().unwrap();
         ensure!(
             (*old, *ow, *oh, *os) == (format, w, h, stride),
             "Display format changed"
         );
-        if with_damage {
-            frame.copy_with_damage(buffer);
-        } else {
-            frame.copy(buffer);
-        }
-        self.pending = Some(Pending {
-            frame,
-            since: Instant::now(),
-            with_damage,
-        });
         Ok(())
     }
 
@@ -334,6 +414,9 @@ impl Capture {
 
 pub struct Image<'a> {
     pub pixels: &'a [u8],
+    /// X/ABGR8888 stores red first on little-endian hosts. The format is
+    /// fixed for the lifetime of the capture and its encoder reference.
+    pub red_first: bool,
     pub width: usize,
     pub height: usize,
     pub pitch: usize,
@@ -474,7 +557,7 @@ mod tests {
             }
         });
         let conn = Connection::from_socket(client).unwrap();
-        (Capture::with(&conn).unwrap(), log)
+        (Capture::with(&conn, false).unwrap(), log)
     }
     const LONG: Duration = Duration::from_secs(5);
     const SHORT: Duration = Duration::from_millis(20);
@@ -495,6 +578,16 @@ mod tests {
         assert!(image.damage.is_none());
         assert_eq!(*log.lock().unwrap(), ["copy", "damage", "copy"]);
         assert!(capture.grab(false, SHORT).unwrap().is_none());
+    }
+    #[test]
+    fn hidden_preview_wait_counts_toward_rescan() {
+        let (mut capture, log) = capture(Reply::Wait);
+        assert!(capture.grab(false, LONG).unwrap().is_some());
+        capture.last_ready -= Duration::from_millis(200);
+        assert!(capture.grab(false, SHORT).unwrap().is_none());
+        capture.last_ready -= Duration::from_millis(200);
+        assert!(capture.grab(false, LONG).unwrap().is_some());
+        assert_eq!(*log.lock().unwrap(), ["copy", "damage", "copy"]);
     }
     #[test]
     fn rejected_damage_falls_back_to_copies() {

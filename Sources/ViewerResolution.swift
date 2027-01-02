@@ -5,12 +5,17 @@ import Foundation
 // remains authoritative: a physical output can ignore the requested mode.
 struct ViewerResolution {
   enum Policy: Int, CaseIterable {
-    case display, window, fixed
+    case display, window, fixed, singleScale
+
+    static func choices(mac: Bool) -> [Self] {
+      allCases.filter { !mac || $0 != .singleScale }
+    }
     var title: String {
       switch self {
       case .display: return "Match Display"
       case .window: return "Match Window"
       case .fixed: return "Keep Current"
+      case .singleScale: return "Match Display at 1×"
       }
     }
   }
@@ -23,7 +28,9 @@ struct ViewerResolution {
 
   init(_ initial: Data) { sent = initial }
 
-  static func mode(points: CGSize, scale: Int, hz: Int) -> Data? {
+  static func mode(points: CGSize, scale backing: Int, hz: Int, policy: Policy = .display) -> Data? {
+    // 1× trades Retina detail for fewer pixels without shrinking the workspace.
+    let scale = policy == .singleScale ? 1 : backing
     guard (1...3).contains(scale), points.width.isFinite, points.height.isFinite,
       points.width > 0, points.height > 0 else { return nil }
     // Match backing pixels for the scaled mode, not the panel's EDID size.

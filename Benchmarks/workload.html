@@ -12,7 +12,10 @@ const canvas = document.querySelector('canvas');
 const ctx = canvas.getContext('2d', {alpha: false});
 const hz = location.hash === '#120' ? 120 : 60;
 let flash = false;
-canvas.onpointerdown = () => { flash = !flash; };
+canvas.onpointerdown = () => {
+  flash = !flash;
+  if (location.hash === '#click') response();
+};
 const ink = '#102633', paper = '#ebf1dc', mint = '#73e1bd', coral = '#ff835c';
 function box(color, ...rect) {
   ctx.fillStyle = color;
@@ -23,6 +26,10 @@ function label(color, size, text, x, y) {
   ctx.font = `bold ${size}px Menlo, 'DejaVu Sans Mono', monospace`;
   ctx.fillText(text, x, y);
 }
+function response() {
+  box(flash ? '#fff' : '#000', 1450, 120, 420, 170);
+  label(flash ? '#000' : '#fff', 26, 'CLICK RESPONSE', 1550, 212);
+}
 function draw(id) {
   box(ink, 0, 0, 1920, 1080);
   // 48 cells: sync, 20-bit tick, inverted tick. Analyzer reads at 5% height.
@@ -30,8 +37,7 @@ function draw(id) {
   const marker = '10110010' + bits + ((2**20 - 1) ^ id).toString(2).padStart(20, '0');
   for (let i = 0; i < marker.length; i++) box(marker[i] === '1' ? '#fff' : '#000', i*40, 0, 40, 108);
   label(mint, 36, `TIDALOCK   /   MOTION REGISTER                    ${hz} Hz`, 52, 181);
-  box(flash ? '#fff' : '#000', 1450, 120, 420, 170);
-  label(flash ? '#000' : '#fff', 26, 'CLICK RESPONSE', 1550, 212);
+  response();
   label(paper, 68, bits.padStart(22, ' ') + '  /  ' + String(id).padStart(7, '0'), 18, 274);
   ctx.save();
   ctx.beginPath();
@@ -70,5 +76,8 @@ if (location.hash === '#text') {
     const size = 10 + i;
     label(i%2 ? mint : paper, size, `${size}px    Il1|  O0Q  rn m  /\\  []{}    const meter = samples[i] ?? 0.125;    0123456789`, 48, 52 + i*51);
   }
+} else if (location.hash === '#click') {
+  // No animation timer: wait for real input on an otherwise idle desktop.
+  draw(0);
 } else requestAnimationFrame(frame);
 </script>

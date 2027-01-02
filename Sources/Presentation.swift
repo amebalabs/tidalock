@@ -16,16 +16,55 @@ let shader = """
   }
   """
 
+// One decoder, multiple asynchronous readers. Reuse the freshest available
+// image to minimize stale tile repairs. The last decode is the reference,
+// even if the presenter has already released it. Never wait on one slot
+// while a different slot is available (e.g. during a screenshot).
+final class DecodeSlots {
+  private let condition = NSCondition()
+  private var recent: [Int]
+  private var busy: [Bool]
+  private var previous: Int?
+
+  init(count: Int) {
+    precondition(count >= 2)
+    recent = Array(0..<count)
+    busy = Array(repeating: false, count: count)
+  }
+
+  func acquire() -> Int {
+    condition.lock()
+    defer { condition.unlock() }
+    while true {
+      if let i = recent.firstIndex(where: { $0 != previous && !busy[$0] }) {
+        let slot = recent.remove(at: i)
+        recent.insert(slot, at: 0)
+        busy[slot] = true
+        previous = slot
+        return slot
+      }
+      condition.wait()
+    }
+  }
+
+  func release(_ slot: Int) {
+    condition.lock()
+    busy[slot] = false
+    condition.signal()
+    condition.unlock()
+  }
+}
+
 // A slot cannot be overwritten while it is cached for a resize or referenced
 // by an unfinished GPU command. Superseded frames return their slot immediately.
 final class DisplayFrame {
   let texture: MTLTexture
-  private let gate: DispatchSemaphore
-  init(_ texture: MTLTexture, gate: DispatchSemaphore) {
+  private let release: () -> Void
+  init(_ texture: MTLTexture, release: @escaping () -> Void) {
     self.texture = texture
-    self.gate = gate
+    self.release = release
   }
-  deinit { gate.signal() }
+  deinit { release() }
 }
 
 // AppKit only publishes layout changes. Neither a busy main thread nor a
@@ -221,9 +260,8 @@ final class VideoReceiver {
     }
     let tiles = session.tileRate != nil ? try TileDecoder(buffers: slots, extent: extent) : nil
     let legacy = tiles == nil ? Decoder() : nil
-    let permits = buffers.map { _ in DispatchSemaphore(value: 1) }
+    let available = DecodeSlots(count: buffers.count)
     let decodeRate = presenter.decodeRate
-    var nextSlot = 0
     while true {
       let next: DesktopExtent? = try autoreleasepool {
         let packet =
@@ -247,17 +285,14 @@ final class VideoReceiver {
           number += 1
           return nil
         }
-        let slot = nextSlot
-        nextSlot = (nextSlot + 1) % buffers.count
-        let gate = permits[slot]
-        gate.wait()
+        let slot = available.acquire()
         if let tiles {
           try tiles.decode(packet, into: slot)
           events.submit(Session.decoded)
         } else if let legacy {
           try legacy.decode(packet, into: buffers[slot].contents())
         }
-        let frame = DisplayFrame(textures[slot], gate: gate)
+        let frame = DisplayFrame(textures[slot]) { available.release(slot) }
         decodeRate.mark(size: packet.count, started: start, sequence: number)
         presenter.submit(frame, number: number)
         if number == 0 { firstImage() }

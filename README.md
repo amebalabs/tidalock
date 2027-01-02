@@ -94,7 +94,8 @@ Press it from a local app to focus the viewer. Press it again to return to that 
 While viewing or sharing, choose **Window → Connection Inspector** on the Mac, or use the Tidalock menu bar icon. **Copy Report** puts the current readings and app version on the local clipboard. Tidalock won’t sync the report. It leaves out computer names, addresses, pairing details, clipboard contents and input.
 
 - **Stream** is the picture size in pixels. **Local display mode** is the Mac’s configured refresh rate, not the number of frames delivered. A still desktop can show 0 fps. **Video payload** excludes audio, file transfers and protocol overhead.
-- **Decoded** counts frames received and decoded. **Presented** counts distinct frames shown by Metal. Skipped frames include those replaced while the viewer was hidden or busy, not just playback problems.
+- **Decoded** counts frames received and decoded. **Presented** counts distinct frames reported as presented by Metal, not physical screen refreshes. Skipped frames include those replaced while the viewer was hidden or busy, not just playback problems.
+- **Reduce Display Latency** turns off Metal display sync for the current viewer session only. Try it for typing or pointer-heavy work. It can reduce waiting, but motion may tear or look less even and Metal may report more presentations than your display can show. Turn it off to restore synchronization. It does not change resolution, image quality or the peer’s capture rate.
 - **TCP round trip** is the operating system’s smoothed transport estimate. **Decode to presentation** runs from when the decoded image is ready until Metal presents it. When sharing a tiled stream, **Capture to decode ACK** ends when the viewer’s acknowledgment returns. None measures end-to-end input lag. A dash means there’s no sample.
 
 ## Mac-to-Mac display and controls
@@ -213,6 +214,7 @@ Pair the computers and leave Omarchy logged in. With no monitor connected to the
 In the Mac’s **Connection Inspector**, choose a resolution for this session:
 
 - **Match Display** follows the screen the viewer is on (default).
+- **Match Display at 1×** uses one pixel per Mac point. On a 2× Retina display, a 2560 × 1440 workspace streams at 2560 × 1440 instead of 5120 × 2880. That’s a quarter of the pixels, with softer text but less work per frame. Choose **Match Display** to restore full detail.
 - **Match Window** updates the virtual desktop after you finish resizing the viewer. Changing the desktop size can move windows on Omarchy.
 - **Keep Current** stops requesting changes, even if you move the viewer to another screen.
 

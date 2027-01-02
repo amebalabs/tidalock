@@ -105,7 +105,7 @@ private func screenshotTest() throws {
   bytes[2] = 255
   bytes[256] = 255
   let gate = DispatchSemaphore(value: 0)
-  presenter.submit(DisplayFrame(texture, gate: gate), number: 0)
+  presenter.submit(DisplayFrame(texture) { gate.signal() }, number: 0)
   presenter.submit(nil, number: 1)
   let image = presenter.screenshot()!
   presenter.stop()

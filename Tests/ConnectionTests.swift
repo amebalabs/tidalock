@@ -53,6 +53,11 @@ func testViewerResolution() {
   }
   let display = mode(2560, 1440, 144)!
   precondition(display == Data("MODE".utf8) + Data([20, 0, 11, 64, 2, 120]))
+  let fast = ViewerResolution.mode(points: CGSize(width: 2560, height: 1440), scale: 2, hz: 120,
+                                   policy: .singleScale)!
+  precondition(fast == Data("MODE".utf8) + Data([10, 0, 5, 160, 1, 120]))
+  precondition(!ViewerResolution.Policy.choices(mac: true).contains(.singleScale))
+  precondition(ViewerResolution.Policy.choices(mac: false).contains(.singleScale))
   precondition(mode(159, 200) == nil && mode(200, 0) == nil)
   precondition(mode(12_288, 6144, 0) == Data("MODE".utf8) + Data([32, 0, 16, 0, 2, 60]))
   let square = mode(4096, 4096)!
@@ -74,5 +79,9 @@ func testViewerResolution() {
   state.policy = .display
   precondition(state.request(display, at: 6) == nil)
   precondition(state.request(display, at: 6.5) == display)
-  print("PASS adaptive resolution limits, resize coalescing, cancellation and fixed mode")
+  state.policy = .singleScale
+  precondition(state.request(fast, at: 7) == nil && state.request(fast, at: 7.5) == fast)
+  state.policy = .display
+  precondition(state.request(display, at: 8) == nil && state.request(display, at: 8.5) == display)
+  print("PASS adaptive resolution limits, 1×, resize coalescing, cancellation and fixed mode")
 }
