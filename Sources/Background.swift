@@ -121,7 +121,8 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
       item.keyEquivalentModifierMask = [.control, .option]
     }
     if !waiting, viewer != nil || host != nil { add("Connection Inspector", #selector(showInspector)) }
-    if linked && !recovery.paused && (mode != nil || waiting) {
+    // Omarchy may be retrying between video sessions. Only Disconnect stops its service.
+    if linked && !recovery.paused {
       add("Disconnect", #selector(desktopAction(_:))).tag = 0
     }
     if pairing != nil, mode == nil || recovery.paused {
