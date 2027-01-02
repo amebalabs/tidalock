@@ -173,7 +173,7 @@ final class FilesLink: ShareLink {
   var availableCopy: UInt64? { transfer?.availableCopy }
   var shareCopies: Bool { UserDefaults.standard.bool(forKey: Self.copyPreference) }
   private(set) var received = [URL]()
-  // The last result stays in the menu and settings, and briefly over the video.
+  // Keep the last result in Settings; show it briefly in the menu and over the video.
   private(set) var result: String?
   private var resultShown: TimeInterval = 0
 
@@ -312,14 +312,14 @@ extension Controller {
   }
 
   func sharingItems(_ menu: NSMenu) {
+    let pause = clipboard.paused ? "Resume Text & Image Sharing" : "Pause Text & Image Sharing"
     guard canChangeSharing else {
-      if clipboard.paused { menu.command("Resume Text & Image Sharing", self, #selector(toggleClipboardPause)) }
+      // Let users pause before an automatic connection starts.
+      if clipboard.enabled && pairing != nil { menu.command(pause, self, #selector(toggleClipboardPause)) }
       return
     }
-    if let progress = files.progress {
-      menu.addItem(.sectionHeader(title: progress))
-      menu.command("Cancel Transfer", self, #selector(cancelTransfer))
-    }
+    if let notice = files.notice { menu.addItem(.sectionHeader(title: notice)) }
+    if files.busy { menu.command("Cancel Transfer", self, #selector(cancelTransfer)) }
     menu.command("Send Files…", self, #selector(chooseFiles))
     let board = menu.submenu(clipboard.paused ? "Clipboard (Paused)" : "Clipboard")
     // Enabling the parent restores the saved image preference as well.
@@ -331,20 +331,13 @@ extension Controller {
     let copies = board.command("Share Copied Files", self, #selector(toggleCopiedFiles))
     copies.state = files.shareCopies ? .on : .off
     if !files.enabled { copies.toolTip = "Turn on Transfer Files in Settings → Clipboard & Files first." }
-    if clipboard.enabled {
-      board.separate()
-      board.command(clipboard.paused ? "Resume Text & Image Sharing" : "Pause Text & Image Sharing",
-                    self, #selector(toggleClipboardPause))
-    }
+    if clipboard.enabled || files.availableCopy != nil || !files.received.isEmpty { board.separate() }
+    if clipboard.enabled { board.command(pause, self, #selector(toggleClipboardPause)) }
     if files.availableCopy != nil {
       let from = request?.info.adaptive == true ? "Omarchy" : "Other Mac"
       board.command("Paste Files from \(from)…", self, #selector(pasteFiles))
     }
     if !files.received.isEmpty { board.command("Show Received Files", self, #selector(showReceivedFiles)) }
-    if !files.busy, let result = files.result {
-      board.separate()
-      board.addItem(.sectionHeader(title: result))
-    }
   }
 
   @objc func toggleTextSharing() {

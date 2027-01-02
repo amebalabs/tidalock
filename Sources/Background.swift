@@ -89,6 +89,7 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
     }
     if linked {
       desktopItems(menu, mode: mode)
+      if mode == nil && !recovery.paused { menu.separate() }
     } else if let audioHeading {
       menu.addItem(.sectionHeader(title: audioHeading))
     }
@@ -99,7 +100,7 @@ extension Controller: NSMenuDelegate, NSMenuItemValidation {
     if case .sending = microphone.status {
       add("Stop Sending Microphone", #selector(stopSendingMicrophone))
     }
-    if viewer != nil || host != nil || clipboard.paused {
+    if viewer != nil || host != nil || (clipboard.enabled && pairing != nil) {
       menu.separate()
       if viewer != nil { add("Copy Screenshot", #selector(copyRemoteScreenshot)) }
       sharingItems(menu)
