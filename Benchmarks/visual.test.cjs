@@ -49,6 +49,11 @@ test('120 Hz clock, click patch and fixed reference chart', () => {
   tick(1000);
   assert.deepEqual(row, marker(120));
   assert.deepEqual(patches, ['#000', '#fff']);
+  patches.length = 0;
+  assert.equal(run('#click'), undefined);
+  canvas.onpointerdown();
+  canvas.onpointerdown();
+  assert.deepEqual(patches, ['#000', '#fff', '#000']);
   labels.length = 0;
   assert.equal(run('#text'), undefined);
   assert.equal(labels.length, 20);

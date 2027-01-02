@@ -359,17 +359,18 @@ final class Viewer: NSObject, NSWindowDelegate {
     guard let screen else { return false }
     return DesktopExtent.matches4K(points: screen.frame.size, scale: screen.backingScaleFactor)
   }
-  static func displayMode(_ screen: NSScreen?, windowSize: CGSize? = nil) -> Data? {
+  static func displayMode(_ screen: NSScreen?, windowSize: CGSize? = nil,
+                          policy: ViewerResolution.Policy = .display) -> Data? {
     guard let screen else { return nil }
     let refresh = screenID(screen).flatMap { CGDisplayCopyDisplayMode($0)?.refreshRate } ?? 0
     let rate = refresh > 0 ? Int(refresh.rounded()) : screen.maximumFramesPerSecond
     return ViewerResolution.mode(points: windowSize ?? screen.frame.size,
-      scale: Int(screen.backingScaleFactor), hz: rate)
+      scale: Int(screen.backingScaleFactor), hz: rate, policy: policy)
   }
   private(set) var resolution: ViewerResolution?
 
   func setResolution(_ policy: ViewerResolution.Policy) {
-    guard resolution != nil else { return }
+    guard resolution != nil, policy != .singleScale || surface.session?.liveMac != true else { return }
     if policy == .fixed, surface.session?.liveMac == true {
       // Pin the delivered size, even if the shared workspace was smaller
       // than the last request. Returning to Match will resend that target.
@@ -572,6 +573,8 @@ final class Viewer: NSObject, NSWindowDelegate {
   func windowDidChangeOcclusionState(_ note: Notification) {
     if win.occlusionState.contains(.visible) {
       surface.refreshDisplay()
+      // Resume full-rate capture without waiting for the controller timer.
+      if reportedAway == true && !Controller.shared.viewerAway { reportActivity(away: false) }
     } else {
       surface.presenter?.resize(nil)
     }
@@ -592,7 +595,7 @@ final class Viewer: NSObject, NSWindowDelegate {
             mode = (Self.prefers4K(screen) ? DesktopExtent.fourK : .fiveK).header
           }
         } else {
-          mode = Self.displayMode(screen, windowSize: size)
+          mode = Self.displayMode(screen, windowSize: size, policy: policy)
         }
       }
       if let request = resolution?.request(mode, at: now) { surface.events.submit(request) }

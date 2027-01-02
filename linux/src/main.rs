@@ -4,6 +4,7 @@ mod bench;
 mod capture;
 mod clipboard;
 mod control;
+mod desktop;
 mod display;
 mod frame;
 mod input;
@@ -11,6 +12,7 @@ mod output;
 mod reverse;
 mod share;
 mod tiles;
+mod trace;
 mod transfer;
 mod wire;
 use output::Message;
@@ -278,7 +280,14 @@ fn run() -> Result<()> {
     let mut peer = None;
     let mut mode = Mode::Auto;
     let mut rate = Some(120u8);
-    let mut args = env::args().skip(1);
+    let mut args = env::args().skip(1).peekable();
+    if matches!(
+        args.peek().map(String::as_str),
+        Some("status" | "connect" | "switch" | "disconnect")
+    ) {
+        let args: Vec<_> = args.collect();
+        return desktop::run(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    }
     while let Some(arg) = args.next() {
         if matches!(
             arg.as_str(),
@@ -309,7 +318,7 @@ fn run() -> Result<()> {
             "--windowed" => windowed = true,
             "--help" | "-h" => {
                 println!(
-                    "tidalock [--interface thunderbolt0] [--peer IPv4] [--native | --virtual | --reverse | --reverse-view-only] [--windowed] [--hz 60..120 | --legacy]\ntidalock --send FILE...  Send files or folders to the connected Mac\ntidalock --paste [DIR]  Paste files copied in Finder into DIR (default: current directory)\nF11 toggles fullscreen. Close the window to disconnect."
+                    "tidalock [--interface thunderbolt0] [--peer IPv4] [--native | --virtual | --reverse | --reverse-view-only] [--windowed] [--hz 60..120 | --legacy]\ntidalock status [--json]  Show desktop and menu link state\ntidalock connect MODE     Start control, view, built-in or virtual when idle\ntidalock switch MODE      Replace the current desktop\ntidalock disconnect       Stop the managed desktop and retries\ntidalock --send FILE...  Send files or folders to the connected Mac\ntidalock --paste [DIR]  Paste files copied in Finder into DIR (default: current directory)\nF11 toggles fullscreen. Close the window to disconnect."
                 );
                 return Ok(());
             }

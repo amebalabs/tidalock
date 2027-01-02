@@ -13,6 +13,7 @@ wait_for_link() {
     until grep -qx 1 "$carrier" 2>/dev/null; do sleep 3; done
 }
 action=${1:-}
+connect_only=false
 case "$action" in
     linked) echo linked > "$link"; exit ;;
     # tidalock exits with 3 when the Mac rejects the saved pairing.
@@ -55,6 +56,11 @@ case "$action" in
         echo idle > "$state"
         echo offline > "$link"
         exit ;;
+    connect)
+        case ${2:-} in
+            reverse|native|virtual|watch) action=$2; connect_only=true ;;
+            *) exit 2 ;;
+        esac ;;
     # The menu link authenticates the paired Mac. Use the same allowlist as local clicks.
     remote) action=${2:?} ;;
 esac
@@ -66,6 +72,18 @@ case "$action" in
 esac
 exec 9>"$runtime/tidalock.lock"
 flock -w 8 9 || exit 2
+if $connect_only; then
+    # Check under the same lock as every local and remote mode change. A
+    # restarting unit still owns the desktop even between video sessions.
+    states=$(systemctl --user show --property=ActiveState --value "${units[@]}") || exit 2
+    [[ -n $states ]] || exit 2
+    if grep -qEv '^(inactive|failed)?$' <<< "$states"; then
+        echo 'Desktop is busy. Use tidalock switch MODE to replace it.' >&2
+        exit 75
+    fi
+    echo idle > "$state"
+    exec systemctl --user start "$unit"
+fi
 systemctl --user stop "${units[@]}" || exit 2
 echo idle > "$state"
 if [[ -n "$unit" ]]; then

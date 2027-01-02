@@ -66,6 +66,7 @@ fn image(pixels: &[u8]) -> Image<'_> {
         width: WIDTH as usize,
         height: HEIGHT as usize,
         pitch: PITCH,
+        red_first: false,
         damage: None,
     }
 }
@@ -124,7 +125,16 @@ fn encode() {
     measure("encode 5K, all changed", |i| {
         black_box(encoder.encode(&image(&frames[i % 2])));
     });
-    encoder.encode(&image(&frames[0]));
+    let mut scrolled = frames[0].clone();
+    scrolled.rotate_left(PITCH * 23);
+    let scroll = [&frames[0], &scrolled];
+    measure("encode 5K, 23 px scroll", |i| {
+        black_box(encoder.encode(&image(scroll[i % 2])));
+    });
+    println!(
+        "5K scroll packet: {} bytes",
+        encoder.encode(&image(&frames[0])).len()
+    );
     measure("encode 5K, unchanged", |_| {
         black_box(encoder.encode(&image(&frames[0])));
     });
